@@ -67,6 +67,70 @@ function setTheme(value: Theme) {
   window.dispatchEvent(new Event(themeChangeEvent));
 }
 
+const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
+let activeTransition: ViewTransition | undefined;
+let pendingTheme: Theme | undefined;
+let fadeTimeout: number | undefined;
+
+function switchTheme(button: HTMLButtonElement) {
+  const root = document.documentElement;
+  const next = (pendingTheme ?? snapshot()) === "dark" ? "light" : "dark";
+  if (activeTransition) {
+    // Keep the newest input, even if someone toggles during the reveal.
+    activeTransition.skipTransition();
+    activeTransition = undefined;
+    pendingTheme = undefined;
+    root.classList.remove("theme-reveal");
+    setTheme(next);
+    return;
+  }
+  if (window.matchMedia(reducedMotionQuery).matches) {
+    setTheme(next);
+    return;
+  }
+  if (typeof document.startViewTransition !== "function") {
+    root.classList.add("theme-fade");
+    window.clearTimeout(fadeTimeout);
+    setTheme(next);
+    fadeTimeout = window.setTimeout(
+      () => root.classList.remove("theme-fade"),
+      260,
+    );
+    return;
+  }
+  const { left, top, width, height } = button.getBoundingClientRect();
+  const x = left + width / 2;
+  const y = top + height / 2;
+  const radius = Math.ceil(
+    Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y),
+    ),
+  );
+  root.style.setProperty("--theme-x", `${x}px`);
+  root.style.setProperty("--theme-y", `${y}px`);
+  root.style.setProperty("--theme-radius", `${radius}px`);
+  root.classList.add("theme-reveal");
+  const transition = document.startViewTransition(() => {
+    if (activeTransition === transition) {
+      pendingTheme = undefined;
+      setTheme(next);
+    }
+  });
+  activeTransition = transition;
+  pendingTheme = next;
+  const finish = () => {
+    if (activeTransition !== transition) return;
+    activeTransition = undefined;
+    pendingTheme = undefined;
+    root.classList.remove("theme-reveal");
+  };
+  void transition.ready.catch(() => {
+    // Skipped snapshots still update the theme; they're not a user-facing error.
+  });
+  void transition.finished.then(finish, finish);
+}
+
 export function ThemeSwitch() {
   const dark =
     useSyncExternalStore(subscribe, snapshot, serverSnapshot) === "dark";
@@ -78,7 +142,7 @@ export function ThemeSwitch() {
       aria-label="Dark mode"
       aria-checked={dark}
       title={dark ? "Switch to light mode" : "Switch to dark mode"}
-      onClick={() => setTheme(snapshot() === "dark" ? "light" : "dark")}
+      onClick={(event) => switchTheme(event.currentTarget)}
     >
       <span className="theme-track" aria-hidden="true">
         <span className="theme-thumb">
