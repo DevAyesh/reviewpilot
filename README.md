@@ -3,11 +3,11 @@
 [![CI on main](https://github.com/DevAyesh/reviewpilot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DevAyesh/reviewpilot/actions/workflows/ci.yml)
 [![TypeScript in strict mode](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![Credential-free mock demo](https://img.shields.io/badge/demo-no%20API%20keys-256047)](#quick-start)
+[![Credential-free mock demo](https://img.shields.io/badge/demo-no%20API%20keys-555555)](#quick-start)
 
 ReviewPilot is a GitHub App that reviews the changed lines in a pull request and posts a summary with inline findings. Its dashboard shows what was reviewed, what was skipped, and the estimated cost. Try the local flow with a sample PR before connecting GitHub or a model provider.
 
-![ReviewPilot dashboard in mock mode, showing one reviewed pull request and one bug finding](docs/images/reviewpilot-dashboard.png)
+![ReviewPilot’s dark dashboard in mock mode, showing review counts, repositories, and findings](docs/images/reviewpilot-dashboard-dark.webp)
 
 ## What it does
 
@@ -76,11 +76,18 @@ pnpm eval --provider mock
 pnpm build
 ```
 
-Tests use mock integrations instead of real GitHub or OpenAI credentials. See the [QA report](docs/QA.md) for regression evidence and remaining manual checks. For a bug, open a [GitHub issue](https://github.com/DevAyesh/reviewpilot/issues) with your setup, expected behavior, and a minimal example without secrets or private code. Keep fixes on a feature branch and add a regression test.
+Tests use mock integrations instead of real GitHub or OpenAI credentials. See the [latest integrated QA results](https://github.com/DevAyesh/reviewpilot/issues/13) for the tested commit, passed checks, and outstanding work. The [earlier regression report](docs/QA.md) records the worker fixes. For a bug, open a [GitHub issue](https://github.com/DevAyesh/reviewpilot/issues) with your setup, expected behavior, and a minimal example without secrets or private code. Keep fixes on a feature branch and add a regression test.
 
 ## Configure a real installation
 
-Use the [setup guide](docs/SETUP.md) for GitHub App permissions, OAuth, secrets, migrations, and HTTPS deployment. Start with a test repository and keep `LLM_PROVIDER=mock` while verifying sign-in and review posting. Enable a real model provider only after approving how it handles your review input.
+Follow the [setup guide](docs/SETUP.md) to configure the GitHub App, OAuth, secrets, and deployment. Then use the [first live-test checklist](docs/LIVE_TEST.md) with a disposable repository and start in dry-run mode so nothing posts to GitHub.
+
+```sh
+pnpm run doctor
+pnpm dev --dry-run
+```
+
+`pnpm run doctor` runs ReviewPilot’s checks. Without `run`, pnpm runs its own diagnostic. Start the pilot with `LLM_PROVIDER=mock`; enable a real provider only after approving what review data it receives.
 
 This is a Phase 1 MVP. Live GitHub and OpenAI calls are not covered by the mock demo. Billing, automatic fixes, and feedback-based learning are out of scope.
 
