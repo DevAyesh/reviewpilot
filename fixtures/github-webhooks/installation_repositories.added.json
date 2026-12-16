@@ -1,0 +1,52 @@
+{
+  "action": "added",
+  "installation": {
+    "id": 34001,
+    "node_id": "TEST_INSTALLATION_34001",
+    "account": {
+      "login": "sample-org",
+      "id": 32001,
+      "type": "Organization",
+      "site_admin": false,
+      "html_url": "https://github.com/sample-org"
+    },
+    "repository_selection": "selected",
+    "app_id": 35001,
+    "app_slug": "reviewpilot-sample",
+    "target_id": 32001,
+    "target_type": "Organization",
+    "permissions": {
+      "contents": "read",
+      "metadata": "read",
+      "pull_requests": "write"
+    },
+    "events": ["pull_request", "pull_request_review_comment"],
+    "suspended_at": null,
+    "suspended_by": null
+  },
+  "repository_selection": "selected",
+  "repositories_added": [
+    {
+      "id": 33002,
+      "name": "metrics-sample",
+      "full_name": "sample-org/metrics-sample",
+      "private": true
+    }
+  ],
+  "repositories_removed": [],
+  "requester": null,
+  "organization": {
+    "login": "sample-org",
+    "id": 32001,
+    "type": "Organization",
+    "site_admin": false,
+    "html_url": "https://github.com/sample-org"
+  },
+  "sender": {
+    "login": "sample-author",
+    "id": 31001,
+    "type": "User",
+    "site_admin": false,
+    "html_url": "https://github.com/sample-author"
+  }
+}

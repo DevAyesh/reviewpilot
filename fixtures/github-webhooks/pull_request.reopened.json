@@ -1,0 +1,91 @@
+{
+  "action": "reopened",
+  "number": 42,
+  "pull_request": {
+    "id": 36001,
+    "number": 42,
+    "state": "open",
+    "title": "Preserve total in cents — café receipt",
+    "body": "Keep conversion in the caller.",
+    "draft": false,
+    "merged": false,
+    "user": {
+      "login": "sample-author",
+      "id": 31001,
+      "type": "User",
+      "site_admin": false,
+      "html_url": "https://github.com/sample-author"
+    },
+    "html_url": "https://github.com/sample-org/billing-sample/pull/42",
+    "head": {
+      "label": "sample-org:billing-cleanup",
+      "ref": "billing-cleanup",
+      "sha": "9ac32e529bc682ba14ee85543967445d82bc53ed",
+      "user": {
+        "login": "sample-org",
+        "id": 32001,
+        "type": "Organization",
+        "site_admin": false,
+        "html_url": "https://github.com/sample-org"
+      },
+      "repo": {
+        "id": 33001,
+        "name": "billing-sample",
+        "full_name": "sample-org/billing-sample",
+        "private": true
+      }
+    },
+    "base": {
+      "label": "sample-org:main",
+      "ref": "main",
+      "sha": "5af32e529bc682ba14ee85543967445d82bc53ea",
+      "user": {
+        "login": "sample-org",
+        "id": 32001,
+        "type": "Organization",
+        "site_admin": false,
+        "html_url": "https://github.com/sample-org"
+      },
+      "repo": {
+        "id": 33001,
+        "name": "billing-sample",
+        "full_name": "sample-org/billing-sample",
+        "private": true
+      }
+    }
+  },
+  "repository": {
+    "id": 33001,
+    "name": "billing-sample",
+    "full_name": "sample-org/billing-sample",
+    "private": true,
+    "owner": {
+      "login": "sample-org",
+      "id": 32001,
+      "type": "Organization",
+      "site_admin": false,
+      "html_url": "https://github.com/sample-org"
+    },
+    "default_branch": "main",
+    "fork": false,
+    "html_url": "https://github.com/sample-org/billing-sample"
+  },
+  "installation": {
+    "id": 34001,
+    "node_id": "TEST_INSTALLATION_34001"
+  },
+  "organization": {
+    "login": "sample-org",
+    "id": 32001,
+    "type": "Organization",
+    "site_admin": false,
+    "html_url": "https://github.com/sample-org"
+  },
+  "sender": {
+    "login": "sample-author",
+    "id": 31001,
+    "type": "User",
+    "site_admin": false,
+    "html_url": "https://github.com/sample-author"
+  }
+}

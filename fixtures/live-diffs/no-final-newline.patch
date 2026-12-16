@@ -1,0 +1,5 @@
+@@ -1 +1 @@
+-export const vat = 0.1;
+\ No newline at end of file
++export const vat = 0.15;
+\ No newline at end of file
