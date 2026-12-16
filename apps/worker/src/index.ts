@@ -5,11 +5,7 @@ import { Redis } from "ioredis";
 import pino from "pino";
 import { loadEnv } from "../../../packages/shared/src/env.js";
 import { db } from "../../../packages/shared/src/db.js";
-import {
-  queues,
-  queueNames,
-  retention,
-} from "../../../packages/shared/src/queues.js";
+import { queues, retention } from "../../../packages/shared/src/queues.js";
 import {
   JobSchema,
   type ReviewJob,
@@ -21,7 +17,8 @@ import { runReview } from "./review.js";
 import { store } from "./store.js";
 const env = loadEnv(),
   log = pino(),
-  q = queues(env.REDIS_URL);
+  q = queues(env.REDIS_URL, env.REVIEW_DRY_RUN);
+log.info({ dryRun: env.REVIEW_DRY_RUN }, "Review worker started");
 const consumer = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
 const gh = makeGitHub(env),
   llm = provider(env),
@@ -46,7 +43,7 @@ const backoffStrategy = (attempts: number, _type?: string, err?: Error) => {
   );
 };
 const events = new Worker(
-  queueNames.events,
+  q.names.events,
   async (job) => {
     await processEvent(job.data, db, (item: ReviewJob) =>
       q.reviews.add("review", item, {
@@ -57,7 +54,7 @@ const events = new Worker(
   { connection: consumer, concurrency: 1, settings: { backoffStrategy } },
 );
 const reviews = new Worker(
-  queueNames.reviews,
+  q.names.reviews,
   async (job, token) => {
     const item = JobSchema.parse(job.data),
       lock = "rp:installation:" + item.installationId,
@@ -89,6 +86,13 @@ const reviews = new Worker(
           outputRate: env.OPENAI_OUTPUT_USD_PER_MILLION,
         },
         AbortSignal.timeout(env.JOB_TIMEOUT_MS),
+        env.REVIEW_DRY_RUN
+          ? (result) =>
+              log.info(
+                { jobId: job.id, pr: item.pr, ...result },
+                "Dry-run review",
+              )
+          : undefined,
       );
     } finally {
       await q.connection.eval(
@@ -111,7 +115,7 @@ async function finalFailure(kind: string, job: Job) {
     { kind, jobId: job.id, attempts: job.attemptsMade },
     { jobId: key(kind + String(job.id)) },
   );
-  if (kind === "reviews") {
+  if (kind === "reviews" && !env.REVIEW_DRY_RUN) {
     const r = JobSchema.safeParse(job.data);
     if (r.success)
       await db.review.updateMany({

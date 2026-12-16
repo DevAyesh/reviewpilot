@@ -1,0 +1,15 @@
+@@ -8,4 +8,5 @@ export const first = true;
+ export function total(cents: number) {
+-  const result = cents;
++  const result = cents / 100;
++  // Return the total in dollars.
+   return result;
+ }
+@@ -26,4 +27,3 @@ export const currency = "USD";
+ export function format(value: number) {
+-  // Formatting rules are described above.
+-  return String(value);
++  return value.toFixed(2);
+ }
+@@ -60,0 +61 @@
++export const precision = 2;

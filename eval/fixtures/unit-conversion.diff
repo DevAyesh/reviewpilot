@@ -1,0 +1,6 @@
+@@ -1,4 +1,4 @@
+ /** This display expects a dollar amount. */
+ export function dollars(cents: number) {
+-  return cents / 100;
++  return cents;
+ }

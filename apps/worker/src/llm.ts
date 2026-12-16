@@ -121,7 +121,12 @@ export class OpenAILLMProvider implements LLMProvider {
     apiKey: string,
     private model: string,
   ) {
-    this.client = new OpenAI({ apiKey, maxRetries: 0, timeout: 25_000 });
+    this.client = new OpenAI({
+      apiKey,
+      maxRetries: 0,
+      timeout: 25_000,
+      logLevel: "off",
+    });
   }
   async complete(
     system: string,

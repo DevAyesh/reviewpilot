@@ -1,0 +1,4 @@
+@@ -1,3 +0,0 @@
+-export const defaultCurrency = "USD";
+-export const maxDecimals = 2;
+-export const formatter = String;

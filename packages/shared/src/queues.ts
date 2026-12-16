@@ -8,30 +8,41 @@ export const queueNames = {
   dead: "reviewpilot-dead",
 };
 export const retention = 7 * 24 * 3600;
+export function queueNamesFor(dryRun: boolean) {
+  return dryRun
+    ? {
+        events: queueNames.events + "-dry-run",
+        reviews: queueNames.reviews + "-dry-run",
+        dead: queueNames.dead + "-dry-run",
+      }
+    : queueNames;
+}
 const defaults: JobsOptions = {
   attempts: 5,
   backoff: { type: "review-delay", delay: 2000 },
   removeOnComplete: { age: retention },
   removeOnFail: { age: retention },
 };
-export function queues(url: string) {
+export function queues(url: string, dryRun = false) {
+  const names = queueNamesFor(dryRun);
   const connection = new Redis(url, {
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
   });
-  const events = new Queue<EventJob>(queueNames.events, {
+  const events = new Queue<EventJob>(names.events, {
     connection,
     defaultJobOptions: defaults,
   });
-  const reviews = new Queue<ReviewJob>(queueNames.reviews, {
+  const reviews = new Queue<ReviewJob>(names.reviews, {
     connection,
     defaultJobOptions: defaults,
   });
-  const dead = new Queue(queueNames.dead, {
+  const dead = new Queue(names.dead, {
     connection,
     defaultJobOptions: { removeOnComplete: { age: retention } },
   });
   return {
+    names,
     events,
     reviews,
     dead,

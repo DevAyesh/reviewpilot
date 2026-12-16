@@ -9,7 +9,7 @@ import { webhooks } from "./webhooks.js";
 import { auth } from "./auth.js";
 import { dashboard } from "./dashboard.js";
 const env = loadEnv(),
-  q = queues(env.REDIS_URL);
+  q = queues(env.REDIS_URL, env.REVIEW_DRY_RUN);
 q.connection.on("error", () => console.error("Redis connection unavailable"));
 const app = http(env, () =>
   Promise.all([db.$queryRaw`SELECT 1`, q.connection.ping()]),

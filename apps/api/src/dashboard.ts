@@ -2,6 +2,7 @@ import { Router, json } from "express";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { session } from "./auth.js";
+import { requireWebOrigin } from "./request-safety.js";
 import {
   GhId,
   Settings,
@@ -80,52 +81,54 @@ export function dashboard(env: Env, db: PrismaClient) {
       reviews: repo.reviews,
     });
   });
-  r.patch("/repos/:id/settings", json({ limit: "8kb" }), async (req, res) => {
-    if (
-      req.get("origin") !== new URL(env.WEB_URL).origin ||
-      !req.is("application/json")
-    ) {
-      res.sendStatus(403);
-      return;
-    }
-    const id = GhId.safeParse(req.params.id),
-      value = SettingsOverride.safeParse(req.body);
-    if (!id.success || !value.success) {
-      res.status(400).json({ error: "Invalid repository settings" });
-      return;
-    }
-    const u = session(req)!;
-    const updated = await db.$transaction(async (tx) => {
-      const repo = await tx.repository.findFirst({
-        where: {
-          AND: [
-            where(u.id),
-            { id: id.data },
-            ...(mock
-              ? []
-              : [{ grants: { some: { userId: u.id, canManage: true } } }]),
-          ],
-        },
-        include: { settings: true },
+  r.patch(
+    "/repos/:id/settings",
+    requireWebOrigin(env.WEB_URL),
+    json({ limit: "8kb", inflate: false }),
+    async (req, res) => {
+      if (!req.is("application/json")) {
+        res.sendStatus(403);
+        return;
+      }
+      const id = GhId.safeParse(req.params.id),
+        value = SettingsOverride.safeParse(req.body);
+      if (!id.success || !value.success) {
+        res.status(400).json({ error: "Invalid repository settings" });
+        return;
+      }
+      const u = session(req)!;
+      const updated = await db.$transaction(async (tx) => {
+        const repo = await tx.repository.findFirst({
+          where: {
+            AND: [
+              where(u.id),
+              { id: id.data },
+              ...(mock
+                ? []
+                : [{ grants: { some: { userId: u.id, canManage: true } } }]),
+            ],
+          },
+          include: { settings: true },
+        });
+        if (!repo) return null;
+        const settings = Settings.parse({
+          ...Settings.parse(repo.settings?.value ?? {}),
+          ...value.data,
+        });
+        await tx.repoSettings.upsert({
+          where: { repoId: repo.id },
+          create: { repoId: repo.id, value: settings },
+          update: { value: settings },
+        });
+        return settings;
       });
-      if (!repo) return null;
-      const settings = Settings.parse({
-        ...Settings.parse(repo.settings?.value ?? {}),
-        ...value.data,
-      });
-      await tx.repoSettings.upsert({
-        where: { repoId: repo.id },
-        create: { repoId: repo.id, value: settings },
-        update: { value: settings },
-      });
-      return settings;
-    });
-    if (!updated) {
-      res.sendStatus(404);
-      return;
-    }
-    res.json(updated);
-  });
+      if (!updated) {
+        res.sendStatus(404);
+        return;
+      }
+      res.json(updated);
+    },
+  );
   r.get("/reviews/:id", async (req, res) => {
     const id = z
       .string()
