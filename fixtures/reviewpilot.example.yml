@@ -1,0 +1,8 @@
+enabled: true
+minSeverity: medium
+categories: [bug, security, performance, error-handling, testing]
+maxComments: 12
+ignore:
+  - "docs/**"
+rules: "Check amount units at currency boundaries."
+language: English

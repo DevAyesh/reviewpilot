@@ -1,10 +1,12 @@
 import { App } from "@octokit/app";
 import { Octokit } from "@octokit/rest";
 import { readFile } from "node:fs/promises";
+import { parse } from "yaml";
 import { z } from "zod";
 import type { Env } from "../../../packages/shared/src/env.js";
 import type { ReviewJob } from "../../../packages/shared/src/types.js";
 import {
+  InvalidRepoConfig,
   inlineBody,
   type GitHubReview,
   type Positioned,
@@ -20,6 +22,18 @@ function repo(job: ReviewJob) {
   const [owner, repo] = job.fullName.split("/");
   if (!owner || !repo) throw new Error("Invalid repository name");
   return { owner, repo, pull_number: job.pr };
+}
+function code(error: unknown) {
+  return typeof error === "object" && error !== null && "status" in error
+    ? Number(error.status)
+    : 0;
+}
+export function decodeRepoConfig(text: string): unknown {
+  try {
+    return parse(text, { maxAliasCount: 0, uniqueKeys: true });
+  } catch {
+    throw new InvalidRepoConfig();
+  }
 }
 export function makeGitHub(env: Env): GitHubReview {
   if (env.GITHUB_MODE === "mock") return new MockGitHub();
@@ -87,7 +101,31 @@ export function makeGitHub(env: Env): GitHubReview {
       }
       return files;
     },
-    async config() { return {}; },
+    async config(job, signal) {
+      const gh = await octokit(job),
+        { owner, repo: name } = repo(job);
+      try {
+        const { data } = await gh.rest.repos.getContent({
+          owner,
+          repo: name,
+          path: ".reviewpilot.yml",
+          request: request(signal),
+        });
+        if (
+          Array.isArray(data) ||
+          data.type !== "file" ||
+          !("content" in data) ||
+          data.size > 8000
+        )
+          throw new InvalidRepoConfig();
+        return decodeRepoConfig(
+          Buffer.from(data.content, "base64").toString("utf8"),
+        );
+      } catch (e) {
+        if (code(e) === 404) return {};
+        throw e;
+      }
+    },
     async previous(job, marker, signal) {
       const gh = await octokit(job);
       // Match this app's author, not a marker that another user pasted.
