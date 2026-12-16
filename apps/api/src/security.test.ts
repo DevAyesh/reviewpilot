@@ -64,6 +64,7 @@ function setup(vars = base) {
       res: { sendStatus(status: number): void },
       _next: unknown,
     ) => {
+      void _next; // Keep Express error-middleware arity.
       res.sendStatus(error.status ?? 500);
     },
   );
@@ -113,6 +114,7 @@ describe("GitHub OAuth and session boundaries", () => {
     checkSecureCookie(stateLine);
     expect(stateLine).toContain("Max-Age=600");
     const pair = stateLine.split(";")[0]!;
+    if (!entry.headers.location) throw new Error("Expected OAuth redirect");
     const authorize = new URL(entry.headers.location);
     expect(authorize.origin).toBe("https://github.com");
     expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
@@ -187,6 +189,7 @@ describe("GitHub OAuth and session boundaries", () => {
       .set("sec-fetch-site", "cross-site")
       .expect(403);
     const entry = await request(app).get("/auth/github").expect(302);
+    if (!entry.headers.location) throw new Error("Expected OAuth redirect");
     const state = new URL(entry.headers.location).searchParams.get("state")!;
     const cookie = cookiePair(entry, "rp_state").split(";")[0]!;
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 601_000);
