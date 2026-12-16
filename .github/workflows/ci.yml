@@ -33,4 +33,19 @@ jobs:
       - run: pnpm test
       - run: pnpm eval --provider mock
       - run: pnpm build
-      - run: for service in api worker web; do docker build -f docker/$service.Dockerfile .; done
+      - name: Build service images
+        run: |
+          set -euo pipefail
+          for service in api worker web; do
+            docker build -t "reviewpilot-$service:ci" -f "docker/$service.Dockerfile" .
+          done
+      - name: Verify the production web image serves font assets
+        run: |
+          set -euo pipefail
+          container="$(docker run --detach --rm --publish 127.0.0.1::3000 reviewpilot-web:ci)"
+          trap 'docker rm --force "$container" >/dev/null 2>&1 || true' EXIT
+          address="$(docker port "$container" 3000/tcp)"
+          if ! bash scripts/check-web-font.sh "http://$address"; then
+            docker logs "$container"
+            exit 1
+          fi
