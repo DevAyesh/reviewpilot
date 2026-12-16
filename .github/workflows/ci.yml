@@ -33,4 +33,42 @@ jobs:
       - run: pnpm test
       - run: pnpm eval --provider mock
       - run: pnpm build
-      - run: for service in api worker web; do docker build -f docker/$service.Dockerfile .; done
+      - name: Build service images
+        run: |
+          set -euo pipefail
+          for service in api worker web; do
+            docker build -t "reviewpilot-$service:ci" -f "docker/$service.Dockerfile" .
+          done
+      - name: Verify the production web image serves font assets
+        run: |
+          set -euo pipefail
+          container="$(docker run --detach --publish 127.0.0.1::3000 reviewpilot-web:ci)"
+          cleanup() {
+            local status=$?
+            if [ "$status" -ne 0 ]; then
+              docker inspect --format '{{json .State}}' "$container" || true
+              docker logs "$container" || true
+            fi
+            docker rm --force "$container" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          address="$(docker port "$container" 3000/tcp)"
+          ready=false
+          for attempt in {1..20}; do
+            if ! docker inspect --format '{{.State.Running}}' "$container" | grep -qx true; then
+              echo "Web container exited before becoming ready."
+              exit 1
+            fi
+            # An HTTP response from this intentionally missing route proves the
+            # web server is listening without relying on the API or font files.
+            if curl --silent --output /dev/null --max-time 2 "http://$address/__ci_readiness"; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo "Web container did not serve an HTTP response before the deadline."
+            exit 1
+          fi
+          bash scripts/check-web-font.sh "http://$address"
