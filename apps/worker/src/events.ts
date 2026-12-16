@@ -84,6 +84,26 @@ export async function processEvent(
             });
         }
       }
+      if (e.event === "pull_request_review_comment") {
+        const p = e.payload;
+        if (
+          p.action === "created" &&
+          p.comment.user.type !== "Bot" &&
+          p.comment.in_reply_to_id &&
+          /^ignore\b/i.test(p.comment.body.trim())
+        ) {
+          await tx.finding.updateMany({
+            where: {
+              githubCommentId: p.comment.in_reply_to_id,
+              review: {
+                repoId: p.repository.id,
+                repo: { installationId: p.installation.id },
+              },
+            },
+            data: { feedback: "ignored" },
+          });
+        }
+      }
       if (e.event === "pull_request") {
         const p = e.payload;
         const repo = await tx.repository.findUnique({
