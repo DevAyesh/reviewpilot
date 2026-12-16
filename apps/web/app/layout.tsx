@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import "./globals.css";
+import { ThemeSwitch } from "./ui/theme-switch";
+import { themeBootScript } from "./ui/theme-preference";
 
 export const metadata = {
   title: "ReviewPilot",
@@ -9,7 +11,10 @@ export const metadata = {
 
 export default function Layout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+      </head>
       <body>
         <a href="#main" className="skip">
           Skip to content
@@ -34,10 +39,11 @@ export default function Layout({ children }: { children: ReactNode }) {
               </span>
               ReviewPilot
             </Link>
-            <nav aria-label="Main">
+            <nav aria-label="Main" className="app-nav">
               <Link href="/dashboard" className="nav-link">
                 Dashboard
               </Link>
+              <ThemeSwitch />
             </nav>
           </div>
         </header>

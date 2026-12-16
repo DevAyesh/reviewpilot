@@ -13,3 +13,11 @@ The interface is a review desk for developers triaging GitHub pull requests. The
 This is a frontend-only change. Authentication, webhooks, queueing, LLMs, and review posting are unchanged.
 
 Design guidance: [Unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky (CC BY 4.0). Its design review method informed this adaptation; no third-party skill code was installed or run.
+
+## Theme switch
+
+The header switch changes the entire app between light and dark. It follows the
+device preference until a choice is made, then remembers that choice locally,
+including across tabs. The switch moves and trades its sun/moon icons on normal
+motion settings, stays keyboard accessible, and switches instantly when Reduce
+Motion is enabled. It does not require a login or write to GitHub or the API.
