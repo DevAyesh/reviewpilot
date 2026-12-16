@@ -1,0 +1,44 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+  body {
+    @apply bg-slate-50 text-slate-950 dark:bg-slate-950 dark:text-slate-100;
+  }
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-indigo-500;
+  }
+}
+@layer components {
+  .wrap {
+    @apply mx-auto w-full max-w-6xl px-5 sm:px-8;
+  }
+  .panel {
+    @apply rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-7;
+  }
+  .muted {
+    @apply text-slate-600 dark:text-slate-400;
+  }
+  .field {
+    @apply w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 dark:border-slate-600;
+  }
+  .quiet-link {
+    @apply font-medium text-indigo-700 hover:underline dark:text-indigo-300;
+  }
+  .caption {
+    @apply text-xs font-bold uppercase tracking-[0.18em] text-indigo-700 dark:text-indigo-300;
+  }
+  .title {
+    @apply text-3xl font-bold tracking-tight sm:text-4xl;
+  }
+  .pill {
+    @apply inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200;
+  }
+}

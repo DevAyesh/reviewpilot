@@ -1,0 +1,100 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      {
+        POSTGRES_DB: reviewpilot,
+        POSTGRES_USER: reviewpilot,
+        POSTGRES_PASSWORD: dev-only,
+      }
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      {
+        test: ["CMD-SHELL", "pg_isready -U reviewpilot"],
+        interval: 5s,
+        timeout: 3s,
+        retries: 15,
+      }
+    volumes: [pg:/var/lib/postgresql/data]
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      {
+        test: ["CMD", "redis-cli", "ping"],
+        interval: 5s,
+        timeout: 3s,
+        retries: 15,
+      }
+  migrate:
+    build: { context: ., dockerfile: docker/api.Dockerfile, target: builder }
+    env_file: .env
+    environment:
+      {
+        DATABASE_URL: "postgresql://reviewpilot:dev-only@postgres:5432/reviewpilot",
+      }
+    depends_on: { postgres: { condition: service_healthy } }
+    command: ["pnpm", "db:migrate"]
+  api:
+    build: { context: ., dockerfile: docker/api.Dockerfile, target: builder }
+    env_file: .env
+    environment:
+      {
+        DATABASE_URL: "postgresql://reviewpilot:dev-only@postgres:5432/reviewpilot",
+        REDIS_URL: "redis://redis:6379",
+      }
+    ports: ["127.0.0.1:4000:4000"]
+    depends_on:
+      {
+        migrate: { condition: service_completed_successfully },
+        redis: { condition: service_healthy },
+      }
+    volumes:
+      [
+        "./apps/api/src:/app/apps/api/src",
+        "./packages/shared/src:/app/packages/shared/src",
+        "./fixtures:/app/fixtures",
+      ]
+    command: ["pnpm", "exec", "node", "--import", "tsx", "--watch", "apps/api/src/index.ts"]
+    healthcheck:
+      {
+        test:
+          [
+            "CMD",
+            "node",
+            "-e",
+            "fetch('http://localhost:4000/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          ],
+        interval: 5s,
+        timeout: 3s,
+        retries: 15,
+      }
+  worker:
+    build: { context: ., dockerfile: docker/worker.Dockerfile, target: builder }
+    env_file: .env
+    environment:
+      {
+        DATABASE_URL: "postgresql://reviewpilot:dev-only@postgres:5432/reviewpilot",
+        REDIS_URL: "redis://redis:6379",
+      }
+    depends_on: { api: { condition: service_healthy } }
+    volumes:
+      [
+        "./apps/worker/src:/app/apps/worker/src",
+        "./packages/shared/src:/app/packages/shared/src",
+        "./fixtures:/app/fixtures",
+      ]
+    command: ["pnpm", "exec", "node", "--import", "tsx", "--watch", "apps/worker/src/index.ts"]
+  web:
+    build: { context: ., dockerfile: docker/web.Dockerfile, target: builder }
+    environment:
+      {
+        API_INTERNAL_URL: "http://api:4000",
+        NEXT_PUBLIC_API_URL: "http://localhost:4000",
+      }
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: { api: { condition: service_healthy } }
+    volumes: ["./apps/web/app:/app/apps/web/app"]
+    command:
+      ["pnpm", "--filter", "@reviewpilot/web", "dev", "--hostname", "0.0.0.0"]
+volumes: { pg: {} }

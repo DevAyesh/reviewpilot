@@ -1,0 +1,19 @@
+{
+  "name": "@reviewpilot/api",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@octokit/rest": "^21.1.0",
+    "@octokit/webhooks": "^13.9.0",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.6.0",
+    "express": "^5.1.0",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0",
+    "pino-http": "^10.5.0"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "^1.4.9",
+    "@types/express": "^5.0.0"
+  }
+}

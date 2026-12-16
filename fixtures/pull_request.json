@@ -1,0 +1,12 @@
+{
+  "action": "opened",
+  "number": 12,
+  "installation": { "id": 101 },
+  "repository": { "id": 102, "full_name": "demo/reviewpilot-example" },
+  "pull_request": {
+    "head": { "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    "draft": false,
+    "title": "Add invoice display",
+    "user": { "type": "User", "login": "local-demo" }
+  }
+}

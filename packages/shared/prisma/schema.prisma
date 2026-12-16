@@ -1,0 +1,102 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+model User {
+  githubId String @id
+  login String
+  grants RepoGrant[]
+}
+model RepoGrant {
+  userId String
+  repoId String
+  canManage Boolean @default(false)
+  user User @relation(fields: [userId], references: [githubId], onDelete: Cascade)
+  repo Repository @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  @@id([userId, repoId])
+}
+model Installation {
+  id String @id
+  account String
+  active Boolean @default(true)
+  repositories Repository[]
+}
+model Repository {
+  id String @id
+  installationId String
+  fullName String
+  active Boolean @default(true)
+  installation Installation @relation(fields: [installationId], references: [id])
+  settings RepoSettings?
+  reviews Review[]
+  grants RepoGrant[]
+  heads PullHead[]
+  @@index([installationId])
+}
+model RepoSettings {
+  repoId String @id
+  value Json
+  repo Repository @relation(fields: [repoId], references: [id], onDelete: Cascade)
+}
+model PullHead {
+  repoId String
+  pr Int
+  sha String
+  seq BigInt @default(1)
+  repo Repository @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  @@id([repoId, pr])
+}
+model Review {
+  id String @id @default(cuid())
+  repoId String
+  pr Int
+  title String
+  headSha String
+  status String
+  startedAt DateTime @default(now())
+  finishedAt DateTime?
+  tokensIn Int @default(0)
+  tokensOut Int @default(0)
+  estimatedCost Decimal @default(0) @db.Decimal(12, 6)
+  summary String?
+  failure String?
+  githubReviewId String?
+  repo Repository @relation(fields: [repoId], references: [id])
+  findings Finding[]
+  @@unique([repoId, pr, headSha])
+  @@index([repoId, pr])
+  @@index([startedAt])
+}
+model Finding {
+  id String @id @default(cuid())
+  reviewId String
+  file String
+  line Int
+  side String
+  category String
+  severity String
+  confidence Float
+  title String
+  message String
+  suggestion String?
+  fingerprint String
+  githubCommentId String?
+  feedback String?
+  review Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  @@unique([reviewId, fingerprint])
+  @@index([fingerprint])
+  @@index([githubCommentId])
+}
+model WebhookDelivery {
+  deliveryId String @id
+  processedAt DateTime @default(now())
+  @@index([processedAt])
+}
+model BudgetNotice {
+  installationId String
+  month String
+  @@id([installationId, month])
+}
