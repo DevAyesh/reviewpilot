@@ -1,44 +1,89 @@
 # ReviewPilot
 
-ReviewPilot reviews changed lines on GitHub pull requests and posts one review with a short summary and inline findings. A Next.js dashboard shows review history, estimated cost, feedback, and per-repository settings.
+[![CI on main](https://github.com/DevAyesh/reviewpilot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DevAyesh/reviewpilot/actions/workflows/ci.yml)
+[![TypeScript in strict mode](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
+[![Credential-free mock demo](https://img.shields.io/badge/demo-no%20API%20keys-256047)](#quick-start)
 
-## Run a credential-free demo
+ReviewPilot is a GitHub App that reviews the changed lines in a pull request and posts a summary with inline findings. Its dashboard shows what was reviewed, what was skipped, and the estimated cost. Try the local flow with a sample PR before connecting GitHub or a model provider.
 
-Requires Node.js 20.19+, pnpm 10 (via Corepack), PostgreSQL, and Redis. Docker Compose is the easiest way to run the databases.
+![ReviewPilot dashboard in mock mode, showing one reviewed pull request and one bug finding](docs/images/reviewpilot-dashboard.png)
+
+## What it does
+
+- **Review changed lines.** Honor repository settings, ignore globs, file limits, and token budgets. Post comments, never approvals or change requests.
+- **Keep the webhook fast.** Verify GitHub signatures, queue reviews in Redis, and record results and findings in PostgreSQL.
+- **Give repositories separate controls.** Set severity, categories, comment limits, and language in the dashboard. Use `.reviewpilot.yml` for checked-in settings.
+- **Track results and feedback.** See review history, usage, and estimates. ReviewPilot records a human reply beginning with `ignore` on one of its comments.
+
+## Quick start
+
+You’ll need Node.js 20.19+ (Node 20), pnpm 10, PostgreSQL, and Redis. Docker Compose below starts the database and queue. If you already run PostgreSQL and Redis separately, point `.env` at them and skip Compose. Node 20 is retained for Phase 1 compatibility; validate a supported LTS before deploying.
 
 ```sh
+git clone https://github.com/DevAyesh/reviewpilot.git
+cd reviewpilot
 corepack enable
 pnpm install --frozen-lockfile
 cp .env.example .env
 docker compose up -d postgres redis
+```
+
+When both services are healthy in `docker compose ps`:
+
+```sh
 pnpm db:migrate
 pnpm db:seed
 pnpm dev
 ```
 
-In another terminal, run `pnpm replay-webhook fixtures/pull_request.json`. Open [localhost:3000](http://localhost:3000), choose **Open local demo** and select `demo/reviewpilot-example`. PR #12 should have one finding. No GitHub request or LLM inference is made. To test a second run, change the fixture's PR number. For an automated local check, run `pnpm smoke`.
+From a second terminal in the same checkout:
+
+```sh
+pnpm replay-webhook fixtures/pull_request.json
+```
+
+Open [http://localhost:3000](http://localhost:3000), choose **Open local demo**, and select `demo/reviewpilot-example`. **PR #12** should show one finding about returning cents instead of dollars. Replaying the same PR and head is deduplicated. Run `pnpm smoke` for an automated check against the running mock stack.
+
+## How it works
 
 ```mermaid
 flowchart LR
-  GitHub -->|signed event| API[Express API]
-  API --> Redis[(BullMQ / Redis)]
-  Redis --> Worker[Review worker]
-  Worker -->|diff and COMMENT review| GitHub
-  Worker --> LLM[Mock or OpenAI]
-  Worker --> DB[(PostgreSQL / Prisma)]
+  GitHub["GitHub pull request"] -->|"Signed event"| API["Express API"]
+  API --> Queue["Redis / BullMQ"]
+  Queue --> Worker["Review worker"]
+  Worker -->|"Fetch diff and post one review"| GitHub
+  Worker --> Model["Mock provider or OpenAI"]
+  Worker --> DB["PostgreSQL / Prisma"]
   DB --> API
-  API --> UI[Next.js dashboard]
+  API --> Web["Next.js dashboard"]
 ```
 
-## Includes
+| Directory         | Role                                                   |
+| ----------------- | ------------------------------------------------------ |
+| `apps/api`        | Signed webhook intake, GitHub sign-in, dashboard API   |
+| `apps/worker`     | Review jobs, diff processing, findings, GitHub posting |
+| `apps/web`        | Next.js dashboard                                      |
+| `packages/shared` | Queue contracts, settings, and Prisma migrations       |
 
-- Signed webhooks, queued work, deduplication, retry and dead-letter tracking.
-- Bounded, line-aware diff review, structured findings and optional suggestions.
-- GitHub App setup, repository settings, OAuth, and a responsive dashboard.
-- Offline fixture mode, migrations, CI, and container recipes.
+## Testing and contributing
 
-**Stack:** TypeScript, pnpm, Express, BullMQ, Redis, Next.js, Tailwind, shadcn-style components, and Prisma/PostgreSQL.
+```sh
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+```
 
-**Screenshots:** the local demo has an overview, repository settings and review detail page; capture screenshots after running a fixture.
+Tests use mock integrations instead of real GitHub or OpenAI credentials. See the [QA report](docs/QA.md) for regression evidence and remaining manual checks. For a bug, open a [GitHub issue](https://github.com/DevAyesh/reviewpilot/issues) with your setup, expected behavior, and a minimal example without secrets or private code. Keep fixes on a feature branch and add a regression test.
 
-See [setup](docs/SETUP.md), [architecture](docs/ARCHITECTURE.md), [API](docs/API.md) and [decisions and verification](docs/DECISIONS.md).
+## Configure a real installation
+
+Use the [setup guide](docs/SETUP.md) for GitHub App permissions, OAuth, secrets, migrations, and HTTPS deployment. Start with a test repository and keep `LLM_PROVIDER=mock` while verifying sign-in and review posting. Enable a real model provider only after approving how it handles your review input.
+
+This is a Phase 1 MVP. Live GitHub and OpenAI calls are not covered by the mock demo. Billing, automatic fixes, and feedback-based learning are out of scope.
+
+[Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Design decisions](docs/DECISIONS.md)
+
+## License
+
+No open-source license has been published for this repository yet.
