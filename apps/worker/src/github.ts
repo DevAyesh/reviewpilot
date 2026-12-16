@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { App } from "@octokit/app";
 import { Octokit } from "@octokit/rest";
+import { quietSdkLog } from "../../../packages/shared/src/provider-log.js";
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
 import { z } from "zod";
@@ -74,7 +75,7 @@ export function makeGitHub(env: Env): GitHubReview {
   const app = new App({
     appId: env.GITHUB_APP_ID!,
     privateKey: env.GITHUB_APP_PRIVATE_KEY!.replace(/\\n/g, "\n"),
-    Octokit,
+    Octokit: Octokit.defaults({ log: quietSdkLog }),
   });
   const octokit = (job: ReviewJob) =>
     app.getInstallationOctokit(Number(job.installationId));
