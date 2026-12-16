@@ -1,19 +1,30 @@
 @tailwind utilities;
 
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/fonts/space-grotesk-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light dark;
-  --page: #f6f6f2;
-  --surface: #fdfdfb;
-  --subtle: #eeefea;
-  --line: #d9ddd6;
-  --ink: #212721;
-  --muted: #526057;
-  --accent: #256047;
-  --signal: #dceee2;
+  --page: #f5f5f5;
+  --surface: #ffffff;
+  --subtle: #ececec;
+  --line: #d4d4d4;
+  --ink: #171717;
+  --muted: #525252;
+  --accent: #303030;
+  --signal: #e5e5e5;
   --warn: #844b22;
   --warn-bg: #f7e8d9;
   --danger: #963d40;
   --danger-bg: #f8e5e4;
+  --label: #5c3a8d;
+  --label-bg: #efe7f9;
+  --display: "Space Grotesk", system-ui, sans-serif;
   --mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
 }
 :root[data-theme="light"] {
@@ -21,14 +32,16 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #181c19;
-  --surface: #202520;
-  --subtle: #292f2a;
-  --line: #3c463e;
-  --ink: #edf1e9;
-  --muted: #aeb9af;
-  --accent: #96cca9;
-  --signal: #263f31;
+  --page: #121212;
+  --surface: #1b1b1b;
+  --subtle: #262626;
+  --line: #3d3d3d;
+  --ink: #f5f5f5;
+  --muted: #b8b8b8;
+  --accent: #dedede;
+  --signal: #303030;
+  --label: #d6bcff;
+  --label-bg: #302641;
   --warn: #f2b986;
   --warn-bg: #493326;
   --danger: #f6b6b2;
@@ -36,14 +49,16 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --page: #181c19;
-    --surface: #202520;
-    --subtle: #292f2a;
-    --line: #3c463e;
-    --ink: #edf1e9;
-    --muted: #aeb9af;
-    --accent: #96cca9;
-    --signal: #263f31;
+    --page: #121212;
+    --surface: #1b1b1b;
+    --subtle: #262626;
+    --line: #3d3d3d;
+    --ink: #f5f5f5;
+    --muted: #b8b8b8;
+    --accent: #dedede;
+    --signal: #303030;
+    --label: #d6bcff;
+    --label-bg: #302641;
     --warn: #f2b986;
     --warn-bg: #493326;
     --danger: #f6b6b2;
@@ -111,7 +126,8 @@ h1,
 h2,
 h3,
 h4 {
-  font-weight: 600;
+  font-family: var(--display);
+  font-weight: 650;
   line-height: 1.2;
 }
 h1 {
@@ -148,7 +164,8 @@ small {
   display: inline-flex;
   align-items: center;
   gap: 0.625rem;
-  font-size: 1rem;
+  font-family: var(--display);
+  font-size: 1.0625rem;
   font-weight: 600;
   text-decoration: none;
 }
@@ -314,7 +331,7 @@ pre {
 }
 .status[data-state="completed"],
 .status[data-state="enabled"] {
-  color: var(--accent);
+  color: var(--label);
 }
 .status[data-state="failed"] {
   color: var(--danger);
@@ -514,6 +531,12 @@ pre {
   font-size: 0.75rem;
   font-weight: 600;
   text-transform: capitalize;
+}
+.chip[data-severity="info"],
+.chip[data-severity="low"] {
+  color: var(--label);
+  background: var(--label-bg);
+  border-color: transparent;
 }
 .chip[data-severity="medium"],
 .chip[data-severity="high"] {
@@ -780,6 +803,50 @@ fieldset legend {
   .theme-track,
   .theme-thumb,
   .theme-icon {
+    transition: none;
+  }
+}
+
+/* Only manual theme switches activate these rules. */
+html.theme-reveal::view-transition-group(root) {
+  animation-duration: 460ms;
+}
+
+html.theme-reveal::view-transition-old(root),
+html.theme-reveal::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html.theme-reveal::view-transition-new(root) {
+  animation: theme-reveal 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html.theme-reveal :is(.theme-track, .theme-thumb, .theme-icon) {
+  transition: none;
+}
+
+@keyframes theme-reveal {
+  from {
+    clip-path: circle(0px at var(--theme-x) var(--theme-y));
+  }
+  to {
+    clip-path: circle(var(--theme-radius) at var(--theme-x) var(--theme-y));
+  }
+}
+
+/* Older browsers still animate the switch and fade the page surface. */
+html.theme-fade body {
+  transition:
+    background-color 220ms ease,
+    color 220ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.theme-reveal::view-transition-group(root),
+  html.theme-reveal::view-transition-new(root),
+  html.theme-fade body {
+    animation: none;
     transition: none;
   }
 }

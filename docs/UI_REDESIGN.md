@@ -21,3 +21,15 @@ device preference until a choice is made, then remembers that choice locally,
 including across tabs. The switch moves and trades its sun/moon icons on normal
 motion settings, stays keyboard accessible, and switches instantly when Reduce
 Motion is enabled. It does not require a login or write to GitHub or the API.
+
+### Grayscale theme and switch motion
+
+Light mode uses paper-gray surfaces; dark mode uses charcoal. Amber and red mark warnings and errors; lavender is used for informational and
+completed labels. Headings use self-hosted Space Grotesk (SIL OFL), with system
+text for longer reading and monospace for code. The theme switch reveals
+the new page in a circle centered on the control, including when activated by
+keyboard. Browsers without same-document View Transitions fade the page surface;
+reduced-motion preferences disable both effects. System and cross-tab theme
+changes do not trigger a reveal.
+
+Reference: [MDN’s View Transition API animation example](https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API/Using#customizing_your_animations).
