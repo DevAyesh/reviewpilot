@@ -2,6 +2,7 @@
 
 [![CI on main](https://github.com/DevAyesh/reviewpilot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DevAyesh/reviewpilot/actions/workflows/ci.yml)
 [![TypeScript in strict mode](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Credential-free mock demo](https://img.shields.io/badge/demo-no%20API%20keys-256047)](#quick-start)
 
 ReviewPilot is a GitHub App that reviews the changed lines in a pull request and posts a summary with inline findings. Its dashboard shows what was reviewed, what was skipped, and the estimated cost. Try the local flow with a sample PR before connecting GitHub or a model provider.
@@ -86,4 +87,4 @@ This is a Phase 1 MVP. Live GitHub and OpenAI calls are not covered by the mock 
 
 ## License
 
-No open-source license has been published for this repository yet.
+ReviewPilot is licensed under the [Apache License 2.0](LICENSE).
