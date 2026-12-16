@@ -1,0 +1,7 @@
+@@ -1,4 +1,4 @@
+ export function format(labels: string[]) {
+-  const first = labels[0] ?? "";
+-  return first.trim() + "\n";
++  const first = labels[0]!;
++  return first.trim() + "\n\n";
+ }

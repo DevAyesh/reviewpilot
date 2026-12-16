@@ -18,7 +18,8 @@
     "replay-webhook": "node --import tsx scripts/replay-webhook.ts",
     "prepare": "husky",
     "smoke": "node --import tsx scripts/smoke.ts",
-    "doctor": "node --import tsx scripts/doctor.ts"
+    "doctor": "node --import tsx scripts/doctor.ts",
+    "eval": "node --import tsx eval/run.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",

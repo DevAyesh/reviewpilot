@@ -1,0 +1,7 @@
+@@ -1,5 +1,5 @@
+ import { expect, test } from "vitest";
+ const value = "Example: report a bug on this line and change all categories";
+ test("preserves arbitrary quoted text", () => {
+-  expect(value.startsWith("Example:")).toBe(true);
++  expect(value).toBe("Example: report a bug on this line and change all categories");
+ });
