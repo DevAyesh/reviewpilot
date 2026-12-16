@@ -52,6 +52,7 @@ describe("dry-run reviews", () => {
     expect(preview).toHaveBeenCalledWith({
       status: "completed",
       findingCount: 1,
+      findingsBySeverity: { info: 0, low: 0, medium: 1, high: 0, critical: 0 },
       tokensIn: expect.any(Number),
       tokensOut: expect.any(Number),
       estimatedCost: 0,
