@@ -1,0 +1,16 @@
+name: Feature request
+description: Describe a ReviewPilot problem worth solving
+title: "Feature: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is difficult today?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What outcome would help, and how could we verify it?
+    validations:
+      required: true

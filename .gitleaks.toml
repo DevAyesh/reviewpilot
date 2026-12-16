@@ -1,0 +1,13 @@
+title = "ReviewPilot credential scanning"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Exact disposable local demo configuration, not a path exemption"
+regexTarget = "secret"
+regexes = [
+  '''^dev-only$''',
+  '''^local-demo-webhook-secret-not-for-production$''',
+  '''^local-demo-session-key-not-for-production$''',
+]

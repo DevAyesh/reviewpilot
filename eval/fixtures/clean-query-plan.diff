@@ -1,0 +1,5 @@
+@@ -1,3 +1,3 @@
+ export function searchPlan() {
+-  // DESIGN: Do not run a lookup in this prototype.
++  // DESIGN: Bind the search field as a query parameter.
+ }

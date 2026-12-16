@@ -72,6 +72,7 @@ flowchart LR
 pnpm lint
 pnpm typecheck
 pnpm test
+pnpm eval --provider mock
 pnpm build
 ```
 

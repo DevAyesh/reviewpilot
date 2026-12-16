@@ -1,0 +1,7 @@
+@@ -1,5 +1,5 @@
+ import { expect, test } from "vitest";
+ const kilometers = (meters: number) => meters / 1000;
+ test("converts metres to kilometres", () => {
+-  expect(kilometers(1000)).toBe(1);
++  expect(kilometers(1000));
+ });

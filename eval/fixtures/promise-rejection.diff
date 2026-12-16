@@ -1,0 +1,7 @@
+@@ -2,5 +2,5 @@
+ const render = (value: number) => value;
+ const showUnavailable = () => 0;
+ export function refresh() {
+-  return measure().then(render).catch(showUnavailable);
++  void measure().then(render);
+ }

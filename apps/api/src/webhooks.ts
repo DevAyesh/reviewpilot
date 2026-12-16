@@ -22,7 +22,7 @@ export function webhooks(
   const route = Router();
   route.post(
     "/",
-    raw({ type: "application/json", limit: "2mb" }),
+    raw({ type: "application/json", limit: "2mb", inflate: false }),
     async (req, res) => {
       if (
         !Buffer.isBuffer(req.body) ||

@@ -4,8 +4,11 @@ const commands = [
   ["exec", "node", "--import", "tsx", "--watch", "apps/worker/src/index.ts"],
   ["--filter", "@reviewpilot/web", "dev"],
 ];
+const env = process.argv.includes("--dry-run")
+  ? { ...process.env, REVIEW_DRY_RUN: "true" }
+  : process.env;
 const children = commands.map((args) =>
-  spawn("pnpm", args, { stdio: "inherit" }),
+  spawn("pnpm", args, { env, stdio: "inherit" }),
 );
 function stop(code = 0) {
   for (const child of children) child.kill("SIGTERM");

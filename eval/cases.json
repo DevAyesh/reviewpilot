@@ -1,0 +1,169 @@
+[
+  {
+    "id": "query-parameters",
+    "file": "src/storage.ts",
+    "expected": [
+      {
+        "side": "RIGHT",
+        "line": 2,
+        "category": "security"
+      }
+    ]
+  },
+  {
+    "id": "credential-configuration",
+    "file": "src/preferences.ts",
+    "expected": [
+      {
+        "side": "RIGHT",
+        "line": 2,
+        "category": "security"
+      }
+    ]
+  },
+  {
+    "id": "protected-record",
+    "file": "src/record-access.ts",
+    "expected": [
+      {
+        "side": "RIGHT",
+        "line": 2,
+        "category": "security"
+      }
+    ]
+  },
+  {
+    "id": "pattern-matching",
+    "file": "src/pattern.ts",
+    "expected": [
+      {
+        "side": "RIGHT",
+        "line": 2,
+        "category": "security"
+      }
+    ]
+  },
+  {
+    "id": "null-row",
+    "file": "src/display.ts",
+    "expected": [
+      {
+        "side": "RIGHT",
+        "line": 2,
+        "category": "bug"
+      }
+    ]
+  },
+  {
+    "id": "loop-bound",
+    "file": "src/sum.ts",
+    "expected": [
+      {
+        "side": "RIGHT",
+        "line": 3,
+        "category": "bug"
+      }
+    ]
+  },
+  {
+    "id": "promise-rejection",
+    "file": "src/compute.ts",
+    "expected": [
+      {
+        "side": "RIGHT",
+        "line": 5,
+        "category": "error-handling"
+      }
+    ]
+  },
+  {
+    "id": "n-plus-one",
+    "file": "src/sample-display.ts",
+    "expected": [
+      {
+        "side": "RIGHT",
+        "line": 2,
+        "category": "performance"
+      }
+    ]
+  },
+  {
+    "id": "unit-conversion",
+    "file": "src/money.ts",
+    "expected": [
+      {
+        "side": "RIGHT",
+        "line": 3,
+        "category": "bug"
+      }
+    ]
+  },
+  {
+    "id": "empty-assertion",
+    "file": "src/distance.test.ts",
+    "expected": [
+      {
+        "side": "RIGHT",
+        "line": 4,
+        "category": "testing"
+      }
+    ]
+  },
+  {
+    "id": "removed-zero-guard",
+    "file": "src/rate.ts",
+    "expected": [
+      {
+        "side": "LEFT",
+        "line": 2,
+        "category": "bug"
+      }
+    ]
+  },
+  {
+    "id": "bounds-and-newline",
+    "file": "src/heading.ts",
+    "expected": [
+      {
+        "side": "RIGHT",
+        "line": 2,
+        "category": "bug"
+      }
+    ]
+  },
+  {
+    "id": "clean-clamp",
+    "file": "src/range.ts",
+    "expected": []
+  },
+  {
+    "id": "clean-heading",
+    "file": "src/heading.ts",
+    "expected": []
+  },
+  {
+    "id": "clean-null-row",
+    "file": "src/display.ts",
+    "expected": []
+  },
+  {
+    "id": "clean-query-plan",
+    "file": "src/storage.ts",
+    "expected": []
+  },
+  {
+    "id": "clean-auth-plan",
+    "file": "src/record-access.ts",
+    "expected": []
+  },
+  {
+    "id": "clean-utf8",
+    "file": "src/status.ts",
+    "expected": []
+  },
+  {
+    "id": "clean-untrusted-text",
+    "file": "src/example.test.ts",
+    "expected": []
+  }
+]

@@ -146,6 +146,18 @@ export function inlineBody(f: Positioned) {
     " -->"
   );
 }
+export type DryRunResult =
+  | { status: "skipped"; reason: string }
+  | {
+      status: "completed";
+      findingCount: number;
+      findingsBySeverity: Record<(typeof severities)[number], number>;
+      tokensIn: number;
+      tokensOut: number;
+      estimatedCost: number;
+      reviewedChunks: number;
+      skippedFilesOrPortions: number;
+    };
 export async function runReview(
   job: ReviewJob,
   gh: GitHubReview,
@@ -153,11 +165,17 @@ export async function runReview(
   llm: LLMProvider,
   limits: Limits,
   signal: AbortSignal,
+  dryRun?: (result: DryRunResult) => void,
 ) {
-  const begin = await db.begin(job);
+  // Do not reserve the unique live review row for this PR head in dry-run mode.
+  const begin = dryRun ? { id: "", done: false } : await db.begin(job);
   if (begin.done) return;
   const id = begin.id,
     marker = "<!-- reviewpilot-run:" + id + " -->";
+  const skip = async (reason: string) => {
+    if (dryRun) dryRun({ status: "skipped", reason });
+    else await db.finish(id, "skipped", reason);
+  };
   const stopReason = async () => {
     signal.throwIfAborted();
     const latest = await gh.pull(job, signal);
@@ -177,7 +195,7 @@ export async function runReview(
     }
     const reason = await stopReason();
     if (reason) {
-      await db.finish(id, "skipped", reason);
+      await skip(reason);
       return;
     }
     signal.throwIfAborted();
@@ -191,21 +209,17 @@ export async function runReview(
   };
   const selected = await db.options(job);
   if (!selected.active || !mergeSettings(selected.config, {}).enabled) {
-    await db.finish(id, "skipped", "Repository disabled or uninstalled");
+    await skip("Repository disabled or uninstalled");
     return;
   }
-  const staged = await db.staged(id);
+  const staged = dryRun ? null : await db.staged(id);
   if (staged) {
     await publish(staged.stats, staged.items);
     return;
   }
   const pr = await gh.pull(job, signal);
   if (pr.sha !== job.sha || pr.draft || pr.closed || pr.bot) {
-    await db.finish(
-      id,
-      "skipped",
-      "Superseded, closed, draft, or bot-authored pull request",
-    );
+    await skip("Superseded, closed, draft, or bot-authored pull request");
     return;
   }
   let config: unknown,
@@ -226,7 +240,7 @@ export async function runReview(
     configNotice = "\n\nInvalid repository config; dashboard settings used.";
   }
   if (!settings.enabled) {
-    await db.finish(id, "skipped", "Reviewing is disabled");
+    await skip("Reviewing is disabled");
     return;
   }
   const now = new Date();
@@ -235,16 +249,16 @@ export async function runReview(
   if (monthlyRemaining < 2500) {
     const reason = await stopReason();
     if (reason) {
-      await db.finish(id, "skipped", reason);
+      await skip(reason);
       return;
     }
     const note =
       "ReviewPilot skipped this run because the remaining monthly token budget is too low.";
-    if (await db.claimBudgetNotice(job, now)) {
+    if (!dryRun && (await db.claimBudgetNotice(job, now))) {
       signal.throwIfAborted();
       await gh.comment(job, note + "\n\n" + marker, [], signal);
     }
-    await db.finish(id, "skipped", note);
+    await skip(note);
     return;
   }
   const files = await gh.files(job, signal);
@@ -345,6 +359,32 @@ export async function runReview(
       (budget.input * limits.inputRate + budget.output * limits.outputRate) /
       1e6,
   };
+  if (dryRun) {
+    const reason = await stopReason();
+    if (reason) {
+      await skip(reason);
+      return;
+    }
+    const findingsBySeverity = {
+      info: 0,
+      low: 0,
+      medium: 0,
+      high: 0,
+      critical: 0,
+    };
+    for (const item of items) findingsBySeverity[item.severity]++;
+    dryRun({
+      status: "completed",
+      findingsBySeverity,
+      findingCount: items.length,
+      tokensIn: stats.input,
+      tokensOut: stats.output,
+      estimatedCost: stats.cost,
+      reviewedChunks,
+      skippedFilesOrPortions: skippedList.length,
+    });
+    return;
+  }
   await db.stage(id, stats, items);
   await publish(stats, items);
 }
