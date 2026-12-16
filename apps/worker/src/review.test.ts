@@ -64,7 +64,7 @@ describe("review job", () => {
       "review-test",
       "completed",
       expect.any(String),
-      expect.objectContaining({ id: "1" }),
+      expect.objectContaining({ id: expect.stringMatching(/^\d+$/) }),
     );
   });
   it("does not post a finding with a previous fingerprint", async () => {

@@ -1,4 +1,5 @@
 # ReviewPilot
+
 A TypeScript GitHub pull request reviewer. API accepts signed events; a separate worker reviews bounded diff chunks; the web app shows results. Keep services separable and use injected dependencies in tests.
 
 - apps/api: Express routes, webhooks, session and dashboard REST.

@@ -1,12 +1,15 @@
 FROM node:20-bookworm-slim AS builder
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/* && corepack enable
+RUN corepack enable
 COPY . .
-RUN HUSKY=0 pnpm install --frozen-lockfile && NEXT_TELEMETRY_DISABLED=1 pnpm build
+ARG API_INTERNAL_URL=http://api:4000
+ENV API_INTERNAL_URL=$API_INTERNAL_URL NEXT_TELEMETRY_DISABLED=1
+RUN HUSKY=0 pnpm install --frozen-lockfile && pnpm --filter @reviewpilot/web build
 FROM node:20-bookworm-slim AS runner
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
-COPY --from=builder --chown=node:node /app /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0
+COPY --from=builder --chown=node:node /app/apps/web/.next/standalone ./
+COPY --from=builder --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
 USER node
-CMD ["node","node_modules/next/dist/bin/next","start","apps/web"]
+EXPOSE 3000
+CMD ["node","apps/web/server.js"]

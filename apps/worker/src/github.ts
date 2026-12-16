@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { App } from "@octokit/app";
 import { Octokit } from "@octokit/rest";
 import { readFile } from "node:fs/promises";
@@ -219,12 +220,15 @@ export class MockGitHub implements GitHubReview {
     signal: AbortSignal,
   ) {
     signal.throwIfAborted();
-    const id = String(this.posted.size + 1);
+    const digest = createHash("sha256")
+      .update(JSON.stringify([job.repoId, job.pr, job.sha, body]))
+      .digest("hex");
+    const id = BigInt("0x" + digest.slice(0, 14)).toString();
     const result = {
       id,
       body,
       comments: items.map((f, i) => ({
-        id: id + String(i + 1),
+        id: id + String(i + 1).padStart(2, "0"),
         path: f.file,
         line: f.line,
         side: f.side,
