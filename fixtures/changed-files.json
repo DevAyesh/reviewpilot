@@ -1,0 +1,33 @@
+[
+  {
+    "path": "src/invoice.ts",
+    "status": "modified",
+    "changes": 2,
+    "patch": "@@ -7,3 +7,3 @@\n export function total(cents: number) {\n-  return cents / 100;\n+  return cents;\n }"
+  },
+  {
+    "path": "src/renamed.ts",
+    "status": "renamed",
+    "changes": 2,
+    "patch": "@@ -2 +2 @@\n-old();\n+renamed();"
+  },
+  {
+    "path": "src/deleted.ts",
+    "status": "removed",
+    "changes": 2,
+    "patch": "@@ -1,2 +0,0 @@\n-const b = 2;\n-export default b;"
+  },
+  { "path": "assets/icon.png", "status": "modified" },
+  {
+    "path": "src/large.ts",
+    "status": "modified",
+    "changes": 1200,
+    "patch": "@@ -1 +1 @@\n-oldCalculation();\n+newCalculation();"
+  },
+  {
+    "path": "pnpm-lock.yaml",
+    "status": "modified",
+    "changes": 2,
+    "patch": "@@ -1 +1 @@\n-old\n+new"
+  }
+]
