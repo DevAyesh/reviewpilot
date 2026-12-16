@@ -1,7 +1,11 @@
 import "dotenv/config";
+import {createHash} from "node:crypto";
 import {db} from "../../../packages/shared/src/db.js";
 import {loadEnv} from "../../../packages/shared/src/env.js";
+import {queues} from "../../../packages/shared/src/queues.js";
 import {http} from "./http.js";
-const env=loadEnv();
-const app=http(env,()=>db.$queryRaw`SELECT 1`);
+import {webhooks} from "./webhooks.js";
+const env=loadEnv(), q=queues(env.REDIS_URL);
+const app=http(env,()=>Promise.all([db.$queryRaw`SELECT 1`,q.connection.ping()]));
+app.use("/webhooks/github",webhooks(env.GITHUB_WEBHOOK_SECRET,e=>q.events.add("github",e,{jobId:createHash("sha256").update(e.delivery).digest("hex")})));
 app.listen(env.PORT,()=>console.log("ReviewPilot API listening"));
