@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { get, money, stamp } from "../../data";
 import { SettingsForm, type Values } from "../../ui/settings";
+
 type Review = {
   id: string;
   pr: number;
@@ -13,6 +14,9 @@ type Review = {
   estimatedCost: string;
   _count: { findings: number };
 };
+
+const tokens = new Intl.NumberFormat("en-US");
+
 export default async function Repository({
   params,
 }: {
@@ -26,84 +30,91 @@ export default async function Repository({
     reviews: Review[];
   }>("/api/repos/" + encodeURIComponent(id));
   return (
-    <div className="space-y-6">
-      <div>
-        <Link href="/dashboard" className="quiet-link text-sm">
-          ← Dashboard
+    <div className="stack">
+      <header className="small-stack">
+        <Link href="/dashboard" className="crumb">
+          Dashboard / Repository
         </Link>
-        <h1 className="title mt-3 break-all">{data.name}</h1>
-      </div>
-      <section className="panel">
-        <h2 className="mb-2 text-xl font-bold">Recent reviews</h2>
+        <h1 className="page-title">{data.name}</h1>
+      </header>
+      <section className="panel" aria-labelledby="recent-reviews">
+        <div className="panel-head">
+          <h2 id="recent-reviews">Recent reviews</h2>
+        </div>
         {data.reviews.length === 0 ? (
-          <p className="muted">
+          <p className="panel-body muted">
             No reviews yet. Open a non-draft pull request, or replay a local
             fixture.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead>
-                <tr className="muted">
-                  {[
-                    "Pull request",
-                    "Status",
-                    "Findings",
-                    "Tokens",
-                    "Cost",
-                    "Duration",
-                  ].map((s) => (
-                    <th className="py-3 pr-3" key={s}>
-                      {s}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {data.reviews.map((r) => (
-                  <tr
-                    className="border-t border-slate-200 dark:border-slate-800"
-                    key={r.id}
-                  >
-                    <td className="py-3 pr-3">
-                      <Link className="quiet-link" href={"/reviews/" + r.id}>
-                        #{r.pr} {r.title}
-                      </Link>
-                      <p className="muted text-xs">{stamp(r.startedAt)}</p>
-                    </td>
-                    <td>
-                      <span className="pill">{r.status}</span>
-                    </td>
-                    <td>{r._count.findings}</td>
-                    <td>{r.tokensIn + r.tokensOut}</td>
-                    <td>{money(r.estimatedCost)}</td>
-                    <td>
-                      {r.finishedAt
-                        ? (
-                            (new Date(r.finishedAt).getTime() -
-                              new Date(r.startedAt).getTime()) /
-                            1000
-                          ).toFixed(1) + "s"
-                        : "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          data.reviews.map((review) => (
+            <article key={review.id} className="review-row">
+              <div className="small-stack">
+                <Link
+                  className="quiet-link review-link"
+                  href={"/reviews/" + encodeURIComponent(review.id)}
+                >
+                  #{review.pr} {review.title}
+                </Link>
+                <time className="meta" dateTime={review.startedAt}>
+                  {stamp(review.startedAt)}
+                </time>
+              </div>
+              <dl className="review-meta">
+                <div>
+                  <dt>Status</dt>
+                  <dd>
+                    <span className="status" data-state={review.status}>
+                      {review.status}
+                    </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Findings</dt>
+                  <dd>{review._count.findings}</dd>
+                </div>
+                <div>
+                  <dt>Tokens</dt>
+                  <dd>{tokens.format(review.tokensIn + review.tokensOut)}</dd>
+                </div>
+                <div>
+                  <dt>Cost</dt>
+                  <dd>{money(review.estimatedCost)}</dd>
+                </div>
+                <div>
+                  <dt>Duration</dt>
+                  <dd>
+                    {review.finishedAt
+                      ? (
+                          (Date.parse(review.finishedAt) -
+                            Date.parse(review.startedAt)) /
+                          1000
+                        ).toFixed(1) + "s"
+                      : "–"}
+                  </dd>
+                </div>
+              </dl>
+            </article>
+          ))
         )}
       </section>
-      <section className="panel">
-        <h2 className="mb-2 text-xl font-bold">Review settings</h2>
-        <p className="muted mb-5 text-sm">
-          <code>.reviewpilot.yml</code> on the default branch can override these
-          values.
-        </p>
-        <SettingsForm
-          id={id}
-          initial={data.settings}
-          editable={data.canManage}
-        />
+      <section className="panel" aria-labelledby="review-settings">
+        <div className="panel-head">
+          <h2 id="review-settings">Review settings</h2>
+          <p className="muted">
+            <small>
+              <code>.reviewpilot.yml</code> on the default branch can override
+              these values.
+            </small>
+          </p>
+        </div>
+        <div className="panel-body">
+          <SettingsForm
+            id={id}
+            initial={data.settings}
+            editable={data.canManage}
+          />
+        </div>
       </section>
     </div>
   );

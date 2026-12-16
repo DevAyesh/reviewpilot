@@ -1,6 +1,7 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { Button } from "./button";
+
 const categories = [
   "bug",
   "security",
@@ -10,6 +11,7 @@ const categories = [
   "testing",
   "best-practice",
 ];
+
 export type Values = {
   enabled: boolean;
   minSeverity: string;
@@ -19,54 +21,65 @@ export type Values = {
   rules: string;
   language: string;
 };
+
 async function save(id: string, changes: Partial<Values>) {
-  const res = await fetch("/rp-api/api/repos/" + id + "/settings", {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(changes),
-  });
+  const res = await fetch(
+    "/rp-api/api/repos/" + encodeURIComponent(id) + "/settings",
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(changes),
+    },
+  );
   if (!res.ok) throw new Error("Couldn’t save settings.");
 }
+
 export function Toggle({
   id,
   enabled,
   editable,
+  label,
 }: {
   id: string;
   enabled: boolean;
   editable: boolean;
+  label: string;
 }) {
-  const [active, set] = useState(enabled),
-    [pending, busy] = useState(false),
-    [error, setError] = useState("");
+  const [active, setActive] = useState(enabled);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
   return (
-    <div>
+    <div className="inline-status">
       <button
         type="button"
+        className="toggle"
+        aria-label={"Automatic reviews for " + label}
         aria-pressed={active}
-        className="pill disabled:opacity-65"
         disabled={!editable || pending}
         onClick={async () => {
-          busy(true);
+          setPending(true);
           setError("");
           try {
             await save(id, { enabled: !active });
-            set(!active);
+            setActive(!active);
           } catch {
             setError("Couldn’t save.");
           } finally {
-            busy(false);
+            setPending(false);
           }
         }}
       >
-        {active ? "Reviews on" : "Reviews off"}
+        <span className="status" data-state={active ? "enabled" : "disabled"}>
+          {active ? "Reviews on" : "Reviews off"}
+        </span>
       </button>
-      <span className="ml-2 text-xs" role="status">
+      <p role="status" className="meta">
         {error}
-      </span>
+      </p>
     </div>
   );
 }
+
 export function SettingsForm({
   id,
   initial,
@@ -76,41 +89,42 @@ export function SettingsForm({
   initial: Values;
   editable: boolean;
 }) {
-  const [status, setStatus] = useState(""),
-    [pending, busy] = useState(false);
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    busy(true);
+  const [status, setStatus] = useState("");
+  const [pending, setPending] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPending(true);
     setStatus("");
-    const f = new FormData(e.currentTarget);
+    const input = new FormData(event.currentTarget);
     try {
       await save(id, {
-        enabled: f.get("enabled") === "on",
-        minSeverity: String(f.get("minSeverity")),
-        categories: f.getAll("categories").map(String),
-        language: String(f.get("language")),
-        maxComments: Number(f.get("maxComments")),
-        ignore: String(f.get("ignore"))
+        enabled: input.get("enabled") === "on",
+        minSeverity: String(input.get("minSeverity")),
+        categories: input.getAll("categories").map(String),
+        language: String(input.get("language")),
+        maxComments: Number(input.get("maxComments")),
+        ignore: String(input.get("ignore"))
           .split("\n")
-          .map((s) => s.trim())
+          .map((value) => value.trim())
           .filter(Boolean),
-        rules: String(f.get("rules")),
+        rules: String(input.get("rules")),
       });
       setStatus("Settings saved.");
     } catch {
       setStatus("Couldn’t save settings.");
     } finally {
-      busy(false);
+      setPending(false);
     }
   }
+
   return (
-    <form onSubmit={submit}>
-      <fieldset
-        disabled={!editable || pending}
-        className="grid gap-4 sm:grid-cols-2"
-      >
+    <form onSubmit={submit} className="small-stack">
+      {!editable && (
+        <p className="muted">You have read-only access to these settings.</p>
+      )}
+      <fieldset className="settings-fields" disabled={!editable || pending}>
         <legend className="sr-only">Repository settings</legend>
-        <label className="flex items-center gap-2 sm:col-span-2">
+        <label className="check settings-wide">
           <input
             type="checkbox"
             name="enabled"
@@ -118,19 +132,19 @@ export function SettingsForm({
           />{" "}
           Enable pull request reviews
         </label>
-        <label className="space-y-1 text-sm font-medium">
+        <label className="field-label">
           Minimum severity
           <select
             name="minSeverity"
             className="field"
             defaultValue={initial.minSeverity}
           >
-            {["info", "low", "medium", "high", "critical"].map((s) => (
-              <option key={s}>{s}</option>
+            {["info", "low", "medium", "high", "critical"].map((severity) => (
+              <option key={severity}>{severity}</option>
             ))}
           </select>
         </label>
-        <label className="space-y-1 text-sm font-medium">
+        <label className="field-label">
           Maximum comments
           <input
             type="number"
@@ -142,7 +156,7 @@ export function SettingsForm({
             required
           />
         </label>
-        <label className="space-y-1 text-sm font-medium">
+        <label className="field-label">
           Review language
           <input
             name="language"
@@ -152,23 +166,24 @@ export function SettingsForm({
             required
           />
         </label>
-        <div className="sm:col-span-2">
-          <p className="mb-2 text-sm font-medium">Categories</p>
-          <div className="flex flex-wrap gap-3">
-            {categories.map((c) => (
-              <label key={c} className="flex gap-2 text-sm">
-                <input
-                  name="categories"
-                  type="checkbox"
-                  value={c}
-                  defaultChecked={initial.categories.includes(c)}
-                />{" "}
-                {c}
-              </label>
-            ))}
-          </div>
-        </div>
-        <label className="space-y-1 text-sm font-medium">
+        <fieldset
+          className="settings-wide categories"
+          style={{ border: 0, padding: 0 }}
+        >
+          <legend>Categories</legend>
+          {categories.map((category) => (
+            <label className="check" key={category}>
+              <input
+                type="checkbox"
+                name="categories"
+                value={category}
+                defaultChecked={initial.categories.includes(category)}
+              />
+              {category}
+            </label>
+          ))}
+        </fieldset>
+        <label className="field-label">
           Ignore globs (one per line)
           <textarea
             name="ignore"
@@ -177,7 +192,7 @@ export function SettingsForm({
             defaultValue={initial.ignore.join("\n")}
           />
         </label>
-        <label className="space-y-1 text-sm font-medium">
+        <label className="field-label">
           Review rules
           <textarea
             name="rules"
@@ -187,13 +202,13 @@ export function SettingsForm({
             defaultValue={initial.rules}
           />
         </label>
-        <div className="flex items-center gap-3 sm:col-span-2">
-          <Button type="submit">Save settings</Button>
-          <span role="status" className="text-sm">
-            {status}
-          </span>
+        <div className="action-row settings-wide">
+          <Button type="submit">{pending ? "Saving…" : "Save settings"}</Button>
         </div>
       </fieldset>
+      <p className="meta" role="status">
+        {status}
+      </p>
     </form>
   );
 }
