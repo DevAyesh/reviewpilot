@@ -1,7 +1,7 @@
 import { z } from "zod";
 const n = (fallback: number, max: number) =>
   z.coerce.number().int().positive().max(max).default(fallback);
-const envSchema = z
+export const envSchema = z
   .object({
     NODE_ENV: z
       .enum(["development", "test", "production"])
@@ -25,6 +25,10 @@ const envSchema = z
       .regex(/^[a-z0-9-]+$/)
       .optional(),
     GITHUB_MODE: z.enum(["live", "mock"]).default("mock"),
+    REVIEW_DRY_RUN: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
     LLM_PROVIDER: z.enum(["mock", "openai"]).default("mock"),
     OPENAI_API_KEY: z.string().min(1).optional(),
     OPENAI_MODEL: z.string().min(1).default("gpt-4.1-mini"),
