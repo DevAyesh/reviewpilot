@@ -36,6 +36,39 @@ export function decodeRepoConfig(text: string): unknown {
     throw new InvalidRepoConfig();
   }
 }
+type GitHubFile = {
+  filename: string;
+  status: string;
+  patch?: string;
+  changes: number;
+};
+export async function collectChangedFiles(
+  pages: AsyncIterable<{ data: GitHubFile[] }>,
+  limit = 300,
+) {
+  const files: ChangedFile[] = [];
+  for await (const page of pages) {
+    for (const f of page.data) {
+      if (files.length === limit) {
+        return [
+          ...files,
+          {
+            path: "Additional changed files",
+            status: "skipped",
+            skipReason: "GitHub fetch limit of " + limit + " files",
+          },
+        ];
+      }
+      files.push({
+        path: f.filename,
+        status: f.status,
+        patch: f.patch,
+        changes: f.changes,
+      });
+    }
+  }
+  return files;
+}
 export function makeGitHub(env: Env): GitHubReview {
   if (env.GITHUB_MODE === "mock") return new MockGitHub();
   const app = new App({
@@ -74,33 +107,19 @@ export function makeGitHub(env: Env): GitHubReview {
         title: p.title,
         body: p.body ?? "",
         draft: p.draft === true,
+        closed: p.state === "closed",
         bot: p.user?.type === "Bot" || Boolean(p.user?.login.endsWith("[bot]")),
       };
     },
     async files(job, signal) {
       const gh = await octokit(job);
-      const files: ChangedFile[] = [];
-      for await (const page of gh.paginate.iterator(gh.rest.pulls.listFiles, {
-        ...repo(job),
-        per_page: 100,
-        request: request(signal),
-      })) {
-        for (const f of page.data)
-          files.push({
-            path: f.filename,
-            status: f.status,
-            patch: f.patch,
-            changes: f.changes,
-          });
-        if (files.length >= 300) {
-          files.push({
-            path: "Additional files beyond the 300-file fetch limit",
-            status: "skipped",
-          });
-          break;
-        }
-      }
-      return files;
+      return collectChangedFiles(
+        gh.paginate.iterator(gh.rest.pulls.listFiles, {
+          ...repo(job),
+          per_page: 100,
+          request: request(signal),
+        }),
+      );
     },
     async config(job, signal) {
       const gh = await octokit(job),
@@ -192,6 +211,7 @@ export class MockGitHub implements GitHubReview {
       title: job.title,
       body: "Demo fixture",
       draft: false,
+      closed: false,
       bot: false,
     };
   }

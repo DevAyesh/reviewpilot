@@ -9,6 +9,7 @@ import {
 import { prepare, type ChangedFile, type Chunk } from "./diff.js";
 import {
   findings,
+  InvalidReviewResponse,
   reviewInput,
   summary,
   TokenBudget,
@@ -34,6 +35,7 @@ export interface GitHubReview {
     title: string;
     body: string;
     draft: boolean;
+    closed: boolean;
     bot: boolean;
   }>;
   files(job: ReviewJob, signal: AbortSignal): Promise<ChangedFile[]>;
@@ -156,18 +158,29 @@ export async function runReview(
   if (begin.done) return;
   const id = begin.id,
     marker = "<!-- reviewpilot-run:" + id + " -->";
+  const stopReason = async () => {
+    signal.throwIfAborted();
+    const latest = await gh.pull(job, signal);
+    if (latest.sha !== job.sha || latest.draft || latest.closed || latest.bot) {
+      return "Superseded, closed, draft, or bot-authored pull request";
+    }
+    const current = await db.options(job);
+    if (!current.active || !mergeSettings(current.config, {}).enabled) {
+      return "Repository disabled or uninstalled";
+    }
+  };
   const publish = async (stats: Stats, items: Positioned[]) => {
     const already = await gh.previous(job, marker, signal);
     if (already) {
       await db.finish(id, "completed", stats.summary, already);
       return;
     }
-    signal.throwIfAborted();
-    const latest = await gh.pull(job, signal);
-    if (latest.sha !== job.sha || latest.draft) {
-      await db.finish(id, "skipped", "Superseded or changed to draft");
+    const reason = await stopReason();
+    if (reason) {
+      await db.finish(id, "skipped", reason);
       return;
     }
+    signal.throwIfAborted();
     const posted = await gh.comment(
       job,
       stats.summary + "\n\n" + marker,
@@ -177,7 +190,7 @@ export async function runReview(
     await db.finish(id, "completed", stats.summary, posted);
   };
   const selected = await db.options(job);
-  if (!selected.active) {
+  if (!selected.active || !mergeSettings(selected.config, {}).enabled) {
     await db.finish(id, "skipped", "Repository disabled or uninstalled");
     return;
   }
@@ -187,11 +200,11 @@ export async function runReview(
     return;
   }
   const pr = await gh.pull(job, signal);
-  if (pr.sha !== job.sha || pr.draft || pr.bot) {
+  if (pr.sha !== job.sha || pr.draft || pr.closed || pr.bot) {
     await db.finish(
       id,
       "skipped",
-      "Superseded, draft, or bot-authored pull request",
+      "Superseded, closed, draft, or bot-authored pull request",
     );
     return;
   }
@@ -217,13 +230,16 @@ export async function runReview(
     return;
   }
   const now = new Date();
-  const available = Math.min(
-    limits.maxTokens,
-    limits.monthly - (await db.monthlyUsed(job, now)),
-  );
-  if (available < 2500) {
+  const monthlyRemaining = limits.monthly - (await db.monthlyUsed(job, now));
+  const available = Math.min(limits.maxTokens, monthlyRemaining);
+  if (monthlyRemaining < 2500) {
+    const reason = await stopReason();
+    if (reason) {
+      await db.finish(id, "skipped", reason);
+      return;
+    }
     const note =
-      "ReviewPilot skipped this run because its token budget is depleted.";
+      "ReviewPilot skipped this run because the remaining monthly token budget is too low.";
     if (await db.claimBudgetNotice(job, now)) {
       signal.throwIfAborted();
       await gh.comment(job, note + "\n\n" + marker, [], signal);
@@ -242,18 +258,27 @@ export async function runReview(
     unique = new Map<string, Positioned>(),
     prior = await db.prior(job),
     skippedSet = new Set(skipped);
+  let reviewedChunks = 0;
   for (const chunk of chunks) {
     signal.throwIfAborted();
-    const result = await findings(
-      llm,
-      reviewInput(chunk, pr, settings),
-      budget,
-      signal,
-    );
+    let result: Finding[] | undefined;
+    try {
+      result = await findings(
+        llm,
+        reviewInput(chunk, pr, settings),
+        budget,
+        signal,
+      );
+    } catch (error) {
+      if (!(error instanceof InvalidReviewResponse)) throw error;
+      skippedSet.add(chunk.file + " (invalid model output; may be partial)");
+      continue;
+    }
     if (!result) {
       skippedSet.add(chunk.file + " (token limit; may be partial)");
       continue;
     }
+    reviewedChunks++;
     for (const f of result) {
       const row = acceptable(chunk, f, settings);
       if (
@@ -271,18 +296,20 @@ export async function runReview(
         b.confidence - a.confidence,
     )
     .slice(0, settings.maxComments);
-  const s = await summary(
-    llm,
-    JSON.stringify({
-      title: pr.title,
-      findings: items
-        .map((f) => ({ title: f.title, severity: f.severity }))
-        .slice(0, 12),
-      skipped: skippedSet.size,
-    }),
-    budget,
-    signal,
-  );
+  const s = reviewedChunks
+    ? await summary(
+        llm,
+        JSON.stringify({
+          title: pr.title,
+          findings: items
+            .map((f) => ({ title: f.title, severity: f.severity }))
+            .slice(0, 12),
+          skipped: skippedSet.size,
+        }),
+        budget,
+        signal,
+      )
+    : undefined;
   const skippedList = [...skippedSet];
   const body =
     "## ReviewPilot\n\n" +
@@ -292,7 +319,9 @@ export async function runReview(
         s.risk +
         "**.\n\n" +
         s.concerns.map((x) => "- " + clean(x)).join("\n")
-      : "Automated review of the available changed lines.") +
+      : reviewedChunks
+        ? "Automated review of the available changed lines."
+        : "No changed lines were reviewed with the configured filters and limits.") +
     "\n\n" +
     items.length +
     " new actionable " +

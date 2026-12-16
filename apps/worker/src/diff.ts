@@ -4,6 +4,7 @@ export type ChangedFile = {
   status: string;
   patch?: string;
   changes?: number;
+  skipReason?: string;
 };
 export type Line = {
   kind: "context" | "add" | "delete";
@@ -154,6 +155,10 @@ export function prepare(
   for (const f of [...files].sort(
     (a, b) => risk(b.path) - risk(a.path) || a.path.localeCompare(b.path),
   )) {
+    if (f.skipReason) {
+      skipped.push(f.path + " (" + f.skipReason + ")");
+      continue;
+    }
     if (ignored(f.path, limits.ignore)) {
       skipped.push(f.path + " (ignored)");
       continue;
