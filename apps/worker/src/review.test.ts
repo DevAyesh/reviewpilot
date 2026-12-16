@@ -95,6 +95,7 @@ describe("review job", () => {
       title: "stale",
       body: "",
       draft: false,
+      closed: false,
       bot: false,
     });
     await runReview(job, gh, db, new MockLLMProvider(), limits, signal);
@@ -193,4 +194,106 @@ describe("review job", () => {
     await runReview(job, gh, db, new MockLLMProvider(), limits, signal);
     expect(send).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("QA regressions", () => {
+  it("does not claim a monthly budget notice for a small per-review limit", async () => {
+    const gh = new MockGitHub();
+    const db = memory();
+    await runReview(
+      job,
+      gh,
+      db,
+      new MockLLMProvider(),
+      { ...limits, maxTokens: 2400 },
+      signal,
+    );
+    expect(db.claimBudgetNotice).not.toHaveBeenCalled();
+    expect(db.stage).toHaveBeenCalledTimes(1);
+  });
+
+  it("honors a dashboard disable before posting a queued review", async () => {
+    const gh = new MockGitHub();
+    const db = memory();
+    db.options = vi
+      .fn()
+      .mockResolvedValueOnce({ active: true, config: {} })
+      .mockResolvedValue({ active: true, config: { enabled: false } });
+    const send = vi.spyOn(gh, "comment");
+    await runReview(job, gh, db, new MockLLMProvider(), limits, signal);
+    expect(send).not.toHaveBeenCalled();
+    expect(db.finish).toHaveBeenCalledWith(
+      "review-test",
+      "skipped",
+      expect.stringMatching(/disabled/),
+    );
+  });
+
+  it("does not post when a PR closes after analysis starts", async () => {
+    const gh = new MockGitHub();
+    const db = memory();
+    const open = await gh.pull(job, signal);
+    vi.spyOn(gh, "pull")
+      .mockImplementationOnce(async () => ({ ...open, closed: false }))
+      .mockImplementationOnce(async () => ({ ...open, closed: true }));
+    const send = vi.spyOn(gh, "comment");
+    await runReview(job, gh, db, new MockLLMProvider(), limits, signal);
+    expect(send).not.toHaveBeenCalled();
+    expect(db.finish).toHaveBeenCalledWith(
+      "review-test",
+      "skipped",
+      expect.stringMatching(/closed/),
+    );
+  });
+
+  it("does not ask the model for a summary or claim review coverage when every file is ignored", async () => {
+    const gh = new MockGitHub();
+    const db = memory();
+    db.options = async () => ({ active: true, config: { ignore: ["**/*"] } });
+    const llm = new MockLLMProvider();
+    const complete = vi.spyOn(llm, "complete");
+    const send = vi.spyOn(gh, "comment");
+    await runReview(job, gh, db, llm, limits, signal);
+    expect(complete).not.toHaveBeenCalled();
+    expect(send.mock.calls[0]?.[1]).toContain("No changed lines were reviewed");
+    expect(send.mock.calls[0]?.[1]).not.toContain("changes invoice");
+  });
+});
+
+it("uses a low-risk mock summary when configured categories exclude the invoice finding", async () => {
+  const gh = new MockGitHub();
+  const db = memory();
+  db.options = async () => ({
+    active: true,
+    config: { categories: ["testing"] },
+  });
+  const send = vi.spyOn(gh, "comment");
+  await runReview(job, gh, db, new MockLLMProvider(), limits, signal);
+  expect(send.mock.calls[0]?.[2]).toEqual([]);
+  expect(send.mock.calls[0]?.[1]).toContain("Risk: **low**");
+  expect(send.mock.calls[0]?.[1]).not.toContain("Check the unit");
+});
+
+it("keeps malformed responses local to a chunk and accounts for their tokens", async () => {
+  const gh = new MockGitHub();
+  const db = memory();
+  const complete = vi
+    .fn()
+    .mockResolvedValue({ text: "not JSON", input: 7, output: 2 });
+  const send = vi.spyOn(gh, "comment");
+  await runReview(
+    job,
+    gh,
+    db,
+    { complete },
+    { ...limits, maxFiles: 1 },
+    signal,
+  );
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(db.stage).toHaveBeenCalledWith(
+    "review-test",
+    expect.objectContaining({ input: 14, output: 4 }),
+    [],
+  );
+  expect(send.mock.calls[0]?.[1]).toContain("invalid model output");
 });

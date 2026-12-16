@@ -45,6 +45,12 @@ export interface LLMProvider {
     signal: AbortSignal,
   ): Promise<Completion>;
 }
+export class InvalidReviewResponse extends Error {
+  constructor() {
+    super("Invalid review response");
+    this.name = "InvalidReviewResponse";
+  }
+}
 export class MockLLMProvider implements LLMProvider {
   async complete(
     system: string,
@@ -53,14 +59,37 @@ export class MockLLMProvider implements LLMProvider {
     signal: AbortSignal,
   ): Promise<Completion> {
     signal.throwIfAborted();
-    const diff = (JSON.parse(input) as { diff?: string }).diff ?? "";
+    const payload = JSON.parse(input) as {
+      diff?: string;
+      findings?: Array<{ title: string; severity: Finding["severity"] }>;
+    };
+    const diff = payload.diff ?? "";
+    const issues = payload.findings ?? [];
+    const invoice = issues.some(
+      (issue) => issue.title === "Preserve dollar conversion",
+    );
     const m = /^\+\t\t(\d+)\t\s*return cents;\s*$/m.exec(diff);
     const text =
       system === SUMMARY_PROMPT_V1
         ? JSON.stringify({
-            changed: "The PR changes invoice total formatting.",
-            risk: "medium",
-            concerns: ["Check the unit of the returned total."],
+            changed: invoice
+              ? "The PR changes invoice total formatting."
+              : "Reviewed the selected changed lines.",
+            risk: issues.some(
+              (issue) =>
+                issue.severity === "high" || issue.severity === "critical",
+            )
+              ? "high"
+              : issues.some((issue) => issue.severity === "medium")
+                ? "medium"
+                : "low",
+            concerns: issues
+              .slice(0, 3)
+              .map((issue) =>
+                issue.title === "Preserve dollar conversion"
+                  ? "Check the unit of the returned total."
+                  : issue.title,
+              ),
           })
         : JSON.stringify({
             findings: m
@@ -165,7 +194,7 @@ export async function findings(
     try {
       return Findings.parse(JSON.parse(raw)).findings;
     } catch {
-      if (i === 1) throw new Error("Invalid review response");
+      if (i === 1) throw new InvalidReviewResponse();
     }
   }
 }
