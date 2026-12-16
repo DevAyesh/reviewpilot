@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a reproducible ReviewPilot problem without posting private material
+title: "Bug: "
+body:
+  - type: markdown
+    attributes:
+      value: Do not include secrets, private diffs, full webhook payloads, or security disclosures. Follow SECURITY.md for private reporting.
+  - type: input
+    id: build
+    attributes:
+      label: Version, commit or branch
+      placeholder: commit or PR number
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Review mode
+      options:
+        - Local mock
+        - Live dry run
+        - Live posting
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction using synthetic data and redacted evidence
+    validations:
+      required: true
