@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { get, money, stamp } from "../../data";
+
 type Finding = {
   id: string;
   file: string;
@@ -23,82 +24,107 @@ type Review = {
   estimatedCost: string;
   findings: Finding[];
 };
-const shade: Record<string, string> = {
-  critical: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200",
-  high: "bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-200",
-  medium: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
-};
+
 export default async function ReviewDetail({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const r = await get<Review>("/api/reviews/" + encodeURIComponent(id));
-  const files = [...new Set(r.findings.map((f) => f.file))];
+  const review = await get<Review>("/api/reviews/" + encodeURIComponent(id));
+  const grouped = new Map<string, Finding[]>();
+  for (const finding of review.findings) {
+    const current = grouped.get(finding.file) ?? [];
+    current.push(finding);
+    grouped.set(finding.file, current);
+  }
+  const githubRepo = review.repo.fullName
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/");
   return (
-    <div className="space-y-6">
-      <div>
-        <Link href={"/repos/" + r.repoId} className="quiet-link text-sm">
-          ← Repository
-        </Link>
-        <h1 className="title mt-3">
-          #{r.pr} {r.title}
-        </h1>
-        <div className="muted mt-3 flex flex-wrap items-center gap-4 text-sm">
-          <span className="pill">{r.status}</span>
-          {stamp(r.startedAt)} · {money(r.estimatedCost)}
-          <a
-            className="quiet-link"
-            href={"https://github.com/" + r.repo.fullName + "/pull/" + r.pr}
+    <div className="stack">
+      <header className="page-intro">
+        <div className="small-stack">
+          <Link
+            href={"/repos/" + encodeURIComponent(review.repoId)}
+            className="crumb"
           >
-            Open pull request
-          </a>
+            Repository / Pull request
+          </Link>
+          <p className="meta">PR #{review.pr}</p>
+          <h1 className="page-title">{review.title}</h1>
+          <div className="inline-meta">
+            <span className="status" data-state={review.status}>
+              {review.status}
+            </span>
+            <time className="meta" dateTime={review.startedAt}>
+              {stamp(review.startedAt)}
+            </time>
+            <span className="meta">{money(review.estimatedCost)}</span>
+          </div>
         </div>
-      </div>
+        <a
+          className="button button-outline"
+          href={"https://github.com/" + githubRepo + "/pull/" + review.pr}
+        >
+          Open on GitHub
+        </a>
+      </header>
       <section className="panel">
-        <h2 className="mb-3 text-xl font-bold">Summary</h2>
-        <p className="muted whitespace-pre-wrap">
-          {r.summary?.replace(/^## ReviewPilot\n\n/, "").replace(/\*\*/g, "") ??
-            "The summary is not available yet."}
+        <div className="panel-head">
+          <h2>Summary</h2>
+        </div>
+        <p className="panel-body summary-text">
+          {review.summary
+            ?.replace(/^## ReviewPilot\n\n/, "")
+            .replace(/\*\*/g, "") ?? "The summary is not available yet."}
         </p>
       </section>
       <section className="panel">
-        <h2 className="mb-4 text-xl font-bold">Findings</h2>
-        {files.length === 0 ? (
-          <p className="muted">No findings recorded.</p>
+        <div className="panel-head">
+          <h2>
+            Findings <small className="meta">({review.findings.length})</small>
+          </h2>
+        </div>
+        {!grouped.size ? (
+          <p className="panel-body muted">No findings recorded.</p>
         ) : (
-          files.map((file) => (
-            <div key={file} className="mb-6 last:mb-0">
-              <h3 className="break-all font-mono text-sm font-bold">{file}</h3>
-              {r.findings
-                .filter((f) => f.file === file)
-                .map((f) => (
-                  <article
-                    className="border-b border-slate-200 py-4 last:border-none dark:border-slate-800"
-                    key={f.id}
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={"pill " + (shade[f.severity] ?? "")}>
-                        {f.severity}
+          [...grouped].map(([file, findings]) => (
+            <div key={file} className="file-block">
+              <h3 className="file-head">{file}</h3>
+              {findings.map((finding) => (
+                <article className="finding" key={finding.id}>
+                  <div className="finding-gutter meta" aria-hidden="true">
+                    {finding.side === "LEFT" ? "−" : "+"}
+                    {finding.line}
+                  </div>
+                  <div className="finding-content">
+                    <div className="inline-meta">
+                      <span className="chip" data-severity={finding.severity}>
+                        {finding.severity}
                       </span>
-                      <span className="muted text-xs">
-                        {f.category} · line {f.line}{" "}
-                        {f.side === "LEFT" ? "(removed)" : ""}
+                      <span className="meta">
+                        {finding.category} · line {finding.line}
+                        {finding.side === "LEFT" ? " (removed)" : ""}
                       </span>
-                      {f.feedback ? (
-                        <span className="pill">{f.feedback}</span>
-                      ) : null}
+                      {finding.feedback && (
+                        <span className="chip">{finding.feedback}</span>
+                      )}
                     </div>
-                    <h4 className="mt-2 font-semibold">{f.title}</h4>
-                    <p className="muted mt-1 text-sm">{f.message}</p>
-                    {f.suggestion ? (
-                      <pre className="mt-3 overflow-auto rounded-md bg-slate-950 p-3 text-sm text-indigo-200">
-                        {f.suggestion}
+                    <h4>{finding.title}</h4>
+                    <p>{finding.message}</p>
+                    {finding.suggestion && (
+                      <pre
+                        className="suggestion"
+                        aria-label="Suggested replacement"
+                      >
+                        {finding.suggestion}
                       </pre>
-                    ) : null}
-                  </article>
-                ))}
+                    )}
+                  </div>
+                </article>
+              ))}
             </div>
           ))
         )}

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { scaleLinear } from "@visx/scale";
 import { get, money } from "../data";
 import { Toggle } from "../ui/settings";
+
 type Count = { category: string; count: number };
 type Stats = {
   reviews: number;
@@ -16,112 +17,127 @@ type Repo = {
   enabled: boolean;
   canManage: boolean;
 };
+
 function Bars({ counts }: { counts: Count[] }) {
-  const pct = scaleLinear({
-    domain: [0, Math.max(1, ...counts.map((x) => x.count))],
+  const scale = scaleLinear({
+    domain: [0, Math.max(1, ...counts.map((item) => item.count))],
     range: [0, 100],
     clamp: true,
   });
-  return counts.length ? (
-    <ul className="space-y-3">
-      {counts.map((x) => (
-        <li key={x.category}>
-          <div className="mb-1 flex justify-between text-sm">
-            <span>{x.category}</span>
-            <span>{x.count}</span>
-          </div>
-          <div
-            aria-hidden
-            className="h-2 rounded-full bg-slate-100 dark:bg-slate-800"
-          >
-            <div
-              className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400"
-              style={{ width: pct(x.count) + "%" }}
-            />
-          </div>
-        </li>
-      ))}
+  if (!counts.length) return <p className="muted">No findings yet.</p>;
+  return (
+    <ul className="bars">
+      {[...counts]
+        .sort(
+          (a, b) => b.count - a.count || a.category.localeCompare(b.category),
+        )
+        .map(({ category, count }) => (
+          <li key={category}>
+            <div className="bar-label">
+              <span>{category}</span>
+              <span className="mono">{count}</span>
+            </div>
+            <div aria-hidden="true" className="bar-track">
+              <div className="bar-fill" style={{ width: scale(count) + "%" }} />
+            </div>
+          </li>
+        ))}
     </ul>
-  ) : (
-    <p className="muted text-sm">No findings yet.</p>
   );
 }
+
 export default async function Dashboard() {
   const [me, repos, stats] = await Promise.all([
     get<{ login: string; mock: boolean }>("/api/me"),
     get<Repo[]>("/api/repos"),
     get<Stats>("/api/stats"),
   ]);
-  const accounts = [...new Set(repos.map((r) => r.account))];
+  const accounts = [...new Set(repos.map((repo) => repo.account))];
   return (
-    <div className="space-y-7">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="caption mb-2">Workspace · {me.login}</p>
-          <h1 className="title">Review overview</h1>
+    <div className="stack">
+      <header className="page-intro">
+        <div className="small-stack">
+          <p className="meta">
+            Workspace / {me.login}
+            {me.mock ? " · Sample data" : ""}
+          </p>
+          <h1>Review overview</h1>
         </div>
         <form method="post" action="/rp-api/auth/logout">
-          <button className="quiet-link text-sm">Sign out</button>
+          <button className="text-button">Sign out</button>
         </form>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-3">
-        {[
-          ["Reviews · last 7 days", String(stats.reviews)],
-          ["Estimated total cost", money(stats.cost)],
-          ["Connected installations", String(accounts.length)],
-        ].map(([name, value]) => (
-          <section className="panel" key={name}>
-            <h2 className="muted text-sm font-semibold">{name}</h2>
-            <p className="mt-2 text-3xl font-bold">{value}</p>
-          </section>
-        ))}
-      </div>
-      <div className="grid gap-4 lg:grid-cols-[1.5fr_1fr]">
+      </header>
+      <dl className="metrics">
+        <div className="metric">
+          <dt>Reviews in 7 days</dt>
+          <dd>{stats.reviews}</dd>
+        </div>
+        <div className="metric">
+          <dt>Estimated cost</dt>
+          <dd>{money(stats.cost)}</dd>
+        </div>
+        <div className="metric">
+          <dt>Installations</dt>
+          <dd>{accounts.length}</dd>
+        </div>
+      </dl>
+      <div className="desk-grid">
         <section className="panel">
-          <h2 className="mb-4 text-xl font-bold">Repositories</h2>
-          {repos.length === 0 ? (
+          <div className="panel-head">
+            <h2>Repositories</h2>
             <p className="muted">
-              Install the GitHub App on a repository to see it here.
+              <small>
+                Open a repository to see recent reviews and settings.
+              </small>
             </p>
-          ) : (
-            accounts.map((account) => (
-              <div key={account} className="mb-5 last:mb-0">
-                <h3 className="caption mb-2">{account}</h3>
-                <ul>
-                  {repos
-                    .filter((r) => r.account === account)
-                    .map((r) => (
-                      <li
-                        key={r.id}
-                        className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 py-3 last:border-none dark:border-slate-800"
-                      >
-                        <Link
-                          className="quiet-link break-all text-sm"
-                          href={"/repos/" + r.id}
-                        >
-                          {r.name}
-                        </Link>
-                        <Toggle
-                          id={r.id}
-                          enabled={r.enabled}
-                          editable={r.canManage}
-                        />
-                      </li>
-                    ))}
-                </ul>
-              </div>
-            ))
-          )}
+          </div>
+          <div className="panel-body">
+            {repos.length === 0 ? (
+              <p className="muted">
+                Install the GitHub App on a repository to see it here.
+              </p>
+            ) : (
+              accounts.map((account) => (
+                <div key={account} className="account">
+                  <h3>{account}</h3>
+                  <ul className="rows">
+                    {repos
+                      .filter((repo) => repo.account === account)
+                      .map((repo) => (
+                        <li className="repo-row" key={repo.id}>
+                          <Link
+                            className="quiet-link"
+                            href={"/repos/" + encodeURIComponent(repo.id)}
+                          >
+                            {repo.name}
+                          </Link>
+                          <Toggle
+                            id={repo.id}
+                            enabled={repo.enabled}
+                            editable={repo.canManage}
+                            label={repo.name}
+                          />
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              ))
+            )}
+          </div>
         </section>
         <section className="panel">
-          <h2 className="mb-4 text-xl font-bold">Findings by category</h2>
-          <Bars counts={stats.categories} />
-          {stats.ignored.length ? (
-            <>
-              <h3 className="mb-3 mt-6 text-sm font-bold">Marked ignore</h3>
-              <Bars counts={stats.ignored} />
-            </>
-          ) : null}
+          <div className="panel-head">
+            <h2>Findings by category</h2>
+          </div>
+          <div className="panel-body">
+            <Bars counts={stats.categories} />
+            {!!stats.ignored.length && (
+              <div className="feedback-chart">
+                <h3>Marked ignore</h3>
+                <Bars counts={stats.ignored} />
+              </div>
+            )}
+          </div>
         </section>
       </div>
     </div>
