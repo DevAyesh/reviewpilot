@@ -1,0 +1,322 @@
+import { createHash } from "node:crypto";
+import {
+  mergeSettings,
+  severities,
+  type Finding,
+  type ReviewJob,
+  type Settings,
+} from "../../../packages/shared/src/types.js";
+import { prepare, type ChangedFile, type Chunk } from "./diff.js";
+import {
+  findings,
+  reviewInput,
+  summary,
+  TokenBudget,
+  type LLMProvider,
+} from "./llm.js";
+export type Positioned = Finding & { file: string; fingerprint: string };
+export type Posted = {
+  id: string;
+  comments: Array<{
+    path: string;
+    line: number | null;
+    side: string;
+    body: string;
+    id: string;
+  }>;
+};
+export interface GitHubReview {
+  pull(
+    job: ReviewJob,
+    signal: AbortSignal,
+  ): Promise<{
+    sha: string;
+    title: string;
+    body: string;
+    draft: boolean;
+    bot: boolean;
+  }>;
+  files(job: ReviewJob, signal: AbortSignal): Promise<ChangedFile[]>;
+  config(job: ReviewJob, signal: AbortSignal): Promise<unknown>;
+  previous(
+    job: ReviewJob,
+    marker: string,
+    signal: AbortSignal,
+  ): Promise<Posted | null>;
+  comment(
+    job: ReviewJob,
+    body: string,
+    items: Positioned[],
+    signal: AbortSignal,
+  ): Promise<Posted>;
+}
+type Stats = { summary: string; input: number; output: number; cost: number };
+export interface ReviewStore {
+  options(job: ReviewJob): Promise<{ active: boolean; config: unknown }>;
+  begin(job: ReviewJob): Promise<{ id: string; done: boolean }>;
+  monthlyUsed(job: ReviewJob, now: Date): Promise<number>;
+  claimBudgetNotice(job: ReviewJob, now: Date): Promise<boolean>;
+  prior(job: ReviewJob): Promise<Set<string>>;
+  staged(id: string): Promise<{ stats: Stats; items: Positioned[] } | null>;
+  stage(id: string, stats: Stats, items: Positioned[]): Promise<void>;
+  finish(
+    id: string,
+    status: "completed" | "skipped" | "failed",
+    note: string,
+    posted?: Posted,
+  ): Promise<void>;
+}
+export type Limits = {
+  maxFiles: number;
+  maxLines: number;
+  maxTokens: number;
+  monthly: number;
+  inputRate: number;
+  outputRate: number;
+};
+export function fingerprint(file: string, f: Finding) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        file,
+        f.line,
+        f.side,
+        f.category,
+        f.message.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim(),
+      ]),
+    )
+    .digest("hex");
+}
+export function acceptable(
+  chunk: Chunk,
+  row: Finding,
+  settings: Settings,
+): Positioned | undefined {
+  if (
+    row.confidence < 0.75 ||
+    !settings.categories.includes(row.category) ||
+    severities.indexOf(row.severity) < severities.indexOf(settings.minSeverity)
+  )
+    return;
+  const match = chunk.lines.find((l) =>
+    row.side === "RIGHT"
+      ? l.kind === "add" && l.next === row.line
+      : l.kind === "delete" && l.old === row.line,
+  );
+  if (!match) return;
+  // Only format a single replacement on a real added line.
+  const suggestion =
+    row.side === "RIGHT" &&
+    row.suggestion &&
+    !/[\r\n]|\x60\x60\x60/.test(row.suggestion)
+      ? row.suggestion
+      : null;
+  return {
+    ...row,
+    suggestion,
+    file: chunk.file,
+    fingerprint: fingerprint(chunk.file, row),
+  };
+}
+export function clean(s: string) {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/@/g, "@\u200b")
+    .replace(/[\u202A-\u202E\u2066-\u2069]/g, "");
+}
+export function inlineBody(f: Positioned) {
+  return (
+    "**" +
+    clean(f.title) +
+    "** (" +
+    f.severity +
+    " · " +
+    f.category +
+    ")\n\n" +
+    clean(f.message) +
+    (f.suggestion
+      ? "\n\n\x60\x60\x60suggestion\n" + f.suggestion + "\n\x60\x60\x60"
+      : "") +
+    "\n\n<!-- reviewpilot-finding:" +
+    f.fingerprint +
+    " -->"
+  );
+}
+export async function runReview(
+  job: ReviewJob,
+  gh: GitHubReview,
+  db: ReviewStore,
+  llm: LLMProvider,
+  limits: Limits,
+  signal: AbortSignal,
+) {
+  const begin = await db.begin(job);
+  if (begin.done) return;
+  const id = begin.id,
+    marker = "<!-- reviewpilot-run:" + id + " -->";
+  const publish = async (stats: Stats, items: Positioned[]) => {
+    const already = await gh.previous(job, marker, signal);
+    if (already) {
+      await db.finish(id, "completed", stats.summary, already);
+      return;
+    }
+    signal.throwIfAborted();
+    const latest = await gh.pull(job, signal);
+    if (latest.sha !== job.sha || latest.draft) {
+      await db.finish(id, "skipped", "Superseded or changed to draft");
+      return;
+    }
+    const posted = await gh.comment(
+      job,
+      stats.summary + "\n\n" + marker,
+      items,
+      signal,
+    );
+    await db.finish(id, "completed", stats.summary, posted);
+  };
+  const selected = await db.options(job);
+  if (!selected.active) {
+    await db.finish(id, "skipped", "Repository disabled or uninstalled");
+    return;
+  }
+  const staged = await db.staged(id);
+  if (staged) {
+    await publish(staged.stats, staged.items);
+    return;
+  }
+  const pr = await gh.pull(job, signal);
+  if (pr.sha !== job.sha || pr.draft || pr.bot) {
+    await db.finish(
+      id,
+      "skipped",
+      "Superseded, draft, or bot-authored pull request",
+    );
+    return;
+  }
+  let config: unknown,
+    configNotice = "";
+  try {
+    config = await gh.config(job, signal);
+  } catch (e) {
+    if (e instanceof InvalidRepoConfig) {
+      config = {};
+      configNotice = "\n\nInvalid repository config; dashboard settings used.";
+    } else throw e;
+  }
+  let settings: Settings;
+  try {
+    settings = mergeSettings(selected.config, config);
+  } catch {
+    settings = mergeSettings(selected.config, {});
+    configNotice = "\n\nInvalid repository config; dashboard settings used.";
+  }
+  if (!settings.enabled) {
+    await db.finish(id, "skipped", "Reviewing is disabled");
+    return;
+  }
+  const now = new Date();
+  const available = Math.min(
+    limits.maxTokens,
+    limits.monthly - (await db.monthlyUsed(job, now)),
+  );
+  if (available < 2500) {
+    const note =
+      "ReviewPilot skipped this run because its token budget is depleted.";
+    if (await db.claimBudgetNotice(job, now)) {
+      signal.throwIfAborted();
+      await gh.comment(job, note + "\n\n" + marker, [], signal);
+    }
+    await db.finish(id, "skipped", note);
+    return;
+  }
+  const files = await gh.files(job, signal);
+  const { chunks, skipped } = prepare(files, {
+    maxFiles: limits.maxFiles,
+    maxLines: limits.maxLines,
+    maxTokens: available,
+    ignore: settings.ignore,
+  });
+  const budget = new TokenBudget(available),
+    unique = new Map<string, Positioned>(),
+    prior = await db.prior(job),
+    skippedSet = new Set(skipped);
+  for (const chunk of chunks) {
+    signal.throwIfAborted();
+    const result = await findings(
+      llm,
+      reviewInput(chunk, pr, settings),
+      budget,
+      signal,
+    );
+    if (!result) {
+      skippedSet.add(chunk.file + " (token limit; may be partial)");
+      continue;
+    }
+    for (const f of result) {
+      const row = acceptable(chunk, f, settings);
+      if (
+        row &&
+        !prior.has(row.fingerprint) &&
+        (unique.get(row.fingerprint)?.confidence ?? 0) < row.confidence
+      )
+        unique.set(row.fingerprint, row);
+    }
+  }
+  const items = [...unique.values()]
+    .sort(
+      (a, b) =>
+        severities.indexOf(b.severity) - severities.indexOf(a.severity) ||
+        b.confidence - a.confidence,
+    )
+    .slice(0, settings.maxComments);
+  const s = await summary(
+    llm,
+    JSON.stringify({
+      title: pr.title,
+      findings: items
+        .map((f) => ({ title: f.title, severity: f.severity }))
+        .slice(0, 12),
+      skipped: skippedSet.size,
+    }),
+    budget,
+    signal,
+  );
+  const skippedList = [...skippedSet];
+  const body =
+    "## ReviewPilot\n\n" +
+    (s
+      ? clean(s.changed) +
+        "\n\nRisk: **" +
+        s.risk +
+        "**.\n\n" +
+        s.concerns.map((x) => "- " + clean(x)).join("\n")
+      : "Automated review of the available changed lines.") +
+    "\n\n" +
+    items.length +
+    " new actionable " +
+    (items.length === 1 ? "finding" : "findings") +
+    "." +
+    (skippedList.length
+      ? "\n\nSkipped " +
+        skippedList.length +
+        " file(s) or portions:\n" +
+        skippedList
+          .slice(0, 20)
+          .map((x) => "- " + clean(x))
+          .join("\n")
+      : "") +
+    configNotice;
+  const stats = {
+    summary: body,
+    input: budget.input,
+    output: budget.output,
+    cost:
+      (budget.input * limits.inputRate + budget.output * limits.outputRate) /
+      1e6,
+  };
+  await db.stage(id, stats, items);
+  await publish(stats, items);
+}
+export class InvalidRepoConfig extends Error {}
