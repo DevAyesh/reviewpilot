@@ -1,0 +1,1 @@
+{"name":"@reviewpilot/worker","private":true,"type":"module","dependencies":{"@octokit/app":"^15.1.0","@octokit/rest":"^21.1.0","bullmq":"^5.60.0","dotenv":"^16.6.0","ioredis":"^5.8.0","minimatch":"^10.0.0","openai":"^5.23.0","pino":"^9.9.0","yaml":"^2.8.0"}}
