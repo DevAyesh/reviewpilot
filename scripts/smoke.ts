@@ -130,7 +130,13 @@ await waitFor(async () => {
   };
   return review.findings[0]?.feedback === "ignored";
 }, "ignore-reply feedback to persist");
-const metrics = await req(api + "/metrics");
+const token = process.env.METRICS_TOKEN;
+if (token) assert.equal((await req(api + "/metrics")).status, 401);
+const metrics = await req(api + "/metrics", {
+  redirect: "error",
+  headers: token ? { authorization: "Bearer " + token } : {},
+});
+assert.equal(metrics.status, 200);
 assert(
   (await metrics.text()).includes(
     'reviewpilot_reviews_total{status="completed"}',
