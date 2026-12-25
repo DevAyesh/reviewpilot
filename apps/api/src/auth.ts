@@ -179,13 +179,7 @@ export function auth(env: Env, db: PrismaClient) {
         return response.json() as Promise<unknown>;
       }
       const user = ghUser.parse(await api("/user"));
-      const grants: Array<{
-        id: string;
-        installationId: string;
-        account: string;
-        fullName: string;
-        manage: boolean;
-      }> = [];
+      const grants: Grant[] = [];
       for (let p = 1; p <= 10; p++) {
         const rows = installs.parse(
           await api("/user/installations?per_page=100&page=" + p),
@@ -216,35 +210,7 @@ export function auth(env: Env, db: PrismaClient) {
         }
         if (rows.length < 100) break;
       }
-      await db.$transaction(async (tx) => {
-        await tx.user.upsert({
-          where: { githubId: user.id },
-          create: { githubId: user.id, login: user.login },
-          update: { login: user.login },
-        });
-        await tx.repoGrant.deleteMany({ where: { userId: user.id } });
-        for (const r of grants) {
-          await tx.installation.upsert({
-            where: { id: r.installationId },
-            create: { id: r.installationId, account: r.account },
-            update: {},
-          });
-          await tx.repository.upsert({
-            where: { id: r.id },
-            create: {
-              id: r.id,
-              installationId: r.installationId,
-              fullName: r.fullName,
-            },
-            update: { fullName: r.fullName },
-          });
-          await tx.repoGrant.upsert({
-            where: { userId_repoId: { userId: user.id, repoId: r.id } },
-            create: { userId: user.id, repoId: r.id, canManage: r.manage },
-            update: { canManage: r.manage },
-          });
-        }
-      });
+      await replaceGrants(db, user, grants);
       issue(res, user);
     } catch {
       res
@@ -257,4 +223,53 @@ export function auth(env: Env, db: PrismaClient) {
     res.redirect(303, env.WEB_URL);
   });
   return route;
+}
+type Grant = {
+  id: string;
+  installationId: string;
+  account: string;
+  fullName: string;
+  manage: boolean;
+};
+export async function replaceGrants(
+  db: PrismaClient,
+  user: z.infer<typeof ghUser>,
+  grants: Grant[],
+) {
+  const repos = [...new Map(grants.map((g) => [g.id, g])).values()];
+  const installations = new Map(
+    repos.map((g) => [g.installationId, g.account]),
+  );
+  await db.$transaction(async (tx) => {
+    // Serialize concurrent replacements for this user before removing stale grants.
+    await tx.user.upsert({
+      where: { githubId: user.id },
+      create: { githubId: user.id, login: user.login },
+      update: { login: user.login },
+    });
+    await tx.repoGrant.deleteMany({ where: { userId: user.id } });
+    if (!repos.length) return;
+    await tx.installation.createMany({
+      data: [...installations].map(([id, account]) => ({ id, account })),
+      skipDuplicates: true,
+    });
+    // Keep active flags and installation ownership under webhook control.
+    const count = await tx.$executeRaw`
+      INSERT INTO "Repository" ("id", "installationId", "fullName")
+      SELECT id, "installationId", "fullName"
+      FROM jsonb_to_recordset(${JSON.stringify(repos)}::jsonb)
+        AS r(id text, "installationId" text, "fullName" text)
+      ORDER BY id
+      ON CONFLICT ("id") DO UPDATE SET "fullName" = EXCLUDED."fullName"
+      WHERE "Repository"."installationId" = EXCLUDED."installationId"`;
+    if (count !== repos.length)
+      throw new Error("Repository installation changed");
+    await tx.repoGrant.createMany({
+      data: repos.map((g) => ({
+        userId: user.id,
+        repoId: g.id,
+        canManage: g.manage,
+      })),
+    });
+  });
 }

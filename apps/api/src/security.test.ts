@@ -5,7 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadEnv } from "../../../packages/shared/src/env.js";
-import { auth } from "./auth.js";
+import { auth, replaceGrants } from "./auth.js";
 import { dashboard } from "./dashboard.js";
 import { http } from "./http.js";
 import { signature, webhooks } from "./webhooks.js";
@@ -98,6 +98,45 @@ afterEach(() => {
 });
 
 describe("GitHub OAuth and session boundaries", () => {
+  it("replaces 1,000 grants in one transaction with batched writes", async () => {
+    const tx = {
+      user: { upsert: vi.fn() },
+      installation: { createMany: vi.fn() },
+      $executeRaw: vi.fn().mockResolvedValue(1000),
+      repoGrant: { deleteMany: vi.fn(), createMany: vi.fn() },
+    };
+    const transaction = vi.fn((fn: (arg: typeof tx) => Promise<void>) =>
+      fn(tx),
+    );
+    const db = { $transaction: transaction } as unknown as PrismaClient;
+    const grants = Array.from({ length: 1000 }, (_, i) => ({
+      id: String(i + 1),
+      fullName: "org/repo-" + i,
+      installationId: "80",
+      account: "org",
+      manage: i % 2 === 0,
+    }));
+    const user = { id: "22", login: "dev" };
+    await replaceGrants(db, user, [...grants, grants[0]!]);
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(tx.repoGrant.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "22" },
+    });
+    expect(tx.installation.createMany).toHaveBeenCalledWith({
+      data: [{ id: "80", account: "org" }],
+      skipDuplicates: true,
+    });
+    expect(tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(tx.repoGrant.createMany).toHaveBeenCalledOnce();
+    expect(tx.repoGrant.createMany.mock.calls[0]![0].data).toEqual(
+      grants.map((g) => ({ userId: "22", repoId: g.id, canManage: g.manage })),
+    );
+    tx.$executeRaw.mockResolvedValueOnce(999);
+    await expect(replaceGrants(db, user, grants)).rejects.toThrow(
+      "installation changed",
+    );
+    expect(tx.repoGrant.createMany).toHaveBeenCalledOnce();
+  });
   it("uses PKCE and a signed, expiring state cookie; exchanges only a valid callback", async () => {
     const { app, logs, tx } = setup(live);
     const fakeToken = "oauth response marker only";
