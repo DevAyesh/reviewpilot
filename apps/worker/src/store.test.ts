@@ -50,6 +50,7 @@ function fake() {
       update: vi.fn().mockResolvedValue({}),
     },
     modelCall: {
+      deleteMany: vi.fn(),
       aggregate: vi.fn().mockResolvedValue({
         _sum: { tokensIn: 14, tokensOut: 6, reservedTokens: 50 },
       }),
@@ -112,6 +113,7 @@ describe("review persistence", () => {
       expect(tx.reviewCheckpoint.deleteMany).toHaveBeenCalledWith({
         where: { reviewId: "rp" },
       });
+      expect(tx.modelCall.deleteMany).not.toHaveBeenCalled();
       tx.modelCall.updateMany.mockResolvedValueOnce({ count: 1 });
       tx.review.update.mockResolvedValueOnce({ status });
       await s.settle(

@@ -116,6 +116,9 @@ describe("resumable reviews", () => {
     new OpenAI.APIConnectionTimeoutError(),
     new OpenAI.APIUserAbortError(),
     new OpenAI.APIConnectionError({}),
+    Object.assign(new Error("non-provider failure"), { status: 429 }),
+    OpenAI.APIError.generate(409, {}, "conflict", new Headers()),
+    OpenAI.APIError.generate(422, {}, "unclassified", new Headers()),
     OpenAI.APIError.generate(408, {}, "timeout", new Headers()),
     OpenAI.APIError.generate(503, {}, "unavailable", new Headers()),
   ])("retains the full reservation after $name", async (error) => {
