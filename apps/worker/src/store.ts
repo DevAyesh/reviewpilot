@@ -98,6 +98,16 @@ export function store(db: PrismaClient, mock = false): ReviewStore {
         data: { ...call, reservedTokens, status: "pending" },
       });
     },
+    async release(call) {
+      await db.modelCall.updateMany({
+        where: { ...call, status: { in: ["pending", "uncertain"] } },
+        data: {
+          status: "rejected",
+          reservedTokens: 0,
+          completedAt: new Date(),
+        },
+      });
+    },
     async settle(call, usage, result) {
       const { reviewId, requestKey: key, kind } = call;
       await db.$transaction(async (tx) => {
@@ -113,15 +123,21 @@ export function store(db: PrismaClient, mock = false): ReviewStore {
           },
         });
         if (!updated.count) return;
-        await tx.review.update({
+        const review = await tx.review.update({
           where: { id: reviewId },
+          select: { status: true },
           data: {
             tokensIn: { increment: usage.input },
             tokensOut: { increment: usage.output },
             estimatedCost: { increment: usage.cost },
           },
         });
-        if (result)
+        // A late response can still be billable after another worker finished.
+        if (
+          result &&
+          review.status !== "completed" &&
+          review.status !== "skipped"
+        )
           await tx.reviewCheckpoint.createMany({
             data: {
               reviewId,
@@ -210,6 +226,8 @@ export function store(db: PrismaClient, mock = false): ReviewStore {
             githubReviewId: posted?.id,
           },
         });
+        if (status === "completed" || status === "skipped")
+          await tx.reviewCheckpoint.deleteMany({ where: { reviewId: id } });
         for (const c of posted?.comments ?? []) {
           const fp = /<!-- reviewpilot-finding:([a-f0-9]{64}) -->\s*$/.exec(
             c.body,

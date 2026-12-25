@@ -57,7 +57,11 @@ function fake() {
       updateMany: vi.fn(),
       findMany: vi.fn(),
     },
-    reviewCheckpoint: { createMany: vi.fn(), findMany: vi.fn() },
+    reviewCheckpoint: {
+      createMany: vi.fn(),
+      findMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
     budgetNotice: {
       createMany: vi
         .fn()
@@ -79,6 +83,57 @@ function fake() {
   return { tx, db };
 }
 describe("review persistence", () => {
+  it("zeros only the rejected reservation while retaining its accounting row", async () => {
+    const { db, tx } = fake();
+    const call = {
+      id: "one",
+      reviewId: "rp",
+      installationId: "101",
+      requestKey: "key",
+      kind: "summary" as const,
+    };
+    await store(db).release(call);
+    expect(tx.modelCall.updateMany).toHaveBeenCalledWith({
+      where: { ...call, status: { in: ["pending", "uncertain"] } },
+      data: {
+        status: "rejected",
+        reservedTokens: 0,
+        completedAt: expect.any(Date),
+      },
+    });
+    expect(tx.review.update).not.toHaveBeenCalled();
+  });
+  it.each(["completed", "skipped"] as const)(
+    "clears only this review's checkpoints when %s and prevents late recreation",
+    async (status) => {
+      const { db, tx } = fake(),
+        s = store(db);
+      await s.finish("rp", status, "done");
+      expect(tx.reviewCheckpoint.deleteMany).toHaveBeenCalledWith({
+        where: { reviewId: "rp" },
+      });
+      tx.modelCall.updateMany.mockResolvedValueOnce({ count: 1 });
+      tx.review.update.mockResolvedValueOnce({ status });
+      await s.settle(
+        {
+          id: "late",
+          reviewId: "rp",
+          installationId: "101",
+          requestKey: "key",
+          kind: "findings",
+        },
+        { input: 30, output: 4, cost: 0 },
+        { findings: [] },
+      );
+      expect(tx.review.update).toHaveBeenCalledTimes(2);
+      expect(tx.reviewCheckpoint.createMany).not.toHaveBeenCalled();
+    },
+  );
+  it("keeps checkpoints after failure", async () => {
+    const { db, tx } = fake();
+    await store(db).finish("rp", "failed", "retry");
+    expect(tx.reviewCheckpoint.deleteMany).not.toHaveBeenCalled();
+  });
   it("settles a reservation only once and never overwrites a saved result", async () => {
     const { tx, db } = fake(),
       s = store(db);

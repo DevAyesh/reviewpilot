@@ -15,6 +15,9 @@ export function memoryCalls() {
     reserve: vi.fn<CallStore["reserve"]>(async (call, tokens) => {
       pending.set(call.id, tokens);
     }),
+    release: vi.fn<CallStore["release"]>(async (call) => {
+      pending.delete(call.id);
+    }),
     settle: vi.fn<CallStore["settle"]>(async (call, usage, result) => {
       if (!pending.delete(call.id)) return;
       spent += usage.input + usage.output;

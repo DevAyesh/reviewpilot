@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import OpenAI from "openai";
 import { MockGitHub } from "./github.js";
 import { digest } from "./checkpoints.js";
 import { memoryCalls } from "../../../fixtures/checkpoint-store.js";
@@ -56,6 +57,82 @@ function memory(): ReviewStore {
   };
 }
 describe("resumable reviews", () => {
+  it("releases repeated 429 reservations and counts only successful calls", async () => {
+    const gh = new MockGitHub(),
+      db = memory(),
+      llm = new MockLLMProvider();
+    const error = new OpenAI.RateLimitError(429, {}, "limited", new Headers());
+    const complete = vi
+      .spyOn(llm, "complete")
+      .mockRejectedValueOnce(error)
+      .mockRejectedValueOnce(error);
+    const usage = async () =>
+      (await db.resume("review-test", job.installationId)).used;
+    db.monthlyUsed = usage;
+    const run = () =>
+      runReview(
+        job,
+        gh,
+        db,
+        llm,
+        { ...limits, maxFiles: 1, maxTokens: 1600, monthly: 1600 },
+        signal,
+      );
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(run()).rejects.toBe(error);
+      expect(await usage()).toBe(0);
+    }
+    await run();
+    expect(complete).toHaveBeenCalledTimes(4);
+    expect(db.release).toHaveBeenCalledTimes(2);
+    const settled = vi.mocked(db.settle).mock.calls;
+    expect(settled.map(([call]) => call.kind)).toEqual(["findings", "summary"]);
+    expect(await usage()).toBe(
+      settled.reduce((total, [, u]) => total + u.input + u.output, 0),
+    );
+  });
+  it.each([400, 401, 403, 404])(
+    "releases an explicit provider rejection (%i)",
+    async (status) => {
+      const db = memory(),
+        llm = new MockLLMProvider();
+      const error = OpenAI.APIError.generate(
+        status,
+        {},
+        "rejected",
+        new Headers(),
+      );
+      vi.spyOn(llm, "complete").mockRejectedValueOnce(error);
+      await expect(
+        runReview(job, new MockGitHub(), db, llm, limits, signal),
+      ).rejects.toBe(error);
+      expect(db.release).toHaveBeenCalledWith(
+        vi.mocked(db.reserve).mock.calls[0]![0],
+      );
+      expect(db.settle).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    new OpenAI.APIConnectionTimeoutError(),
+    new OpenAI.APIUserAbortError(),
+    new OpenAI.APIConnectionError({}),
+    OpenAI.APIError.generate(408, {}, "timeout", new Headers()),
+    OpenAI.APIError.generate(503, {}, "unavailable", new Headers()),
+  ])("retains the full reservation after $name", async (error) => {
+    const db = memory(),
+      llm = new MockLLMProvider();
+    vi.spyOn(llm, "complete").mockRejectedValueOnce(error);
+    await expect(
+      runReview(job, new MockGitHub(), db, llm, limits, signal),
+    ).rejects.toBe(error);
+    const reserved = vi.mocked(db.reserve).mock.calls[0]![1];
+    expect(reserved).toBeGreaterThan(0);
+    expect((await db.resume("review-test", job.installationId)).used).toBe(
+      reserved,
+    );
+    expect(db.release).not.toHaveBeenCalled();
+    expect(db.settle).not.toHaveBeenCalled();
+  });
   it("resumes at repair after an invalid response and keys on both prompts", async () => {
     const gh = new MockGitHub(),
       db = memory(),

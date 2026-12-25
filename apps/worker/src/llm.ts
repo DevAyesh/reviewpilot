@@ -193,6 +193,15 @@ function storable(value: unknown): boolean {
   );
 }
 
+// Only explicit rejections establish that the provider did no inference.
+function rejectedBeforeProcessing(error: unknown) {
+  return (
+    error instanceof OpenAI.APIError &&
+    error.status !== undefined &&
+    [400, 401, 403, 404, 429].includes(error.status)
+  );
+}
+
 export class TokenBudget {
   input = 0;
   output = 0;
@@ -216,7 +225,14 @@ export class TokenBudget {
     signal.throwIfAborted();
     const call = await this.journal?.start(key, kind, tokens);
     signal.throwIfAborted();
-    const r = await llm.complete(system, input, maxOutput, signal);
+    let r: Completion;
+    try {
+      r = await llm.complete(system, input, maxOutput, signal);
+    } catch (error) {
+      if (call && this.journal && rejectedBeforeProcessing(error))
+        await this.journal.release(call);
+      throw error;
+    }
     let value: unknown;
     try {
       value = JSON.parse(r.text);

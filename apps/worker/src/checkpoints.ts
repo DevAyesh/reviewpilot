@@ -19,6 +19,7 @@ export type History = {
 export interface CallStore {
   resume(reviewId: string, installationId: string): Promise<History>;
   reserve(call: Call, reservedTokens: number): Promise<void>;
+  release(call: Call): Promise<void>;
   settle(
     call: Call,
     usage: { input: number; output: number; cost: number },
@@ -70,5 +71,8 @@ export class Journal {
     if (result) this.history.results.set(call.requestKey, result);
     else this.history.invalid.add(call.kind + ":" + call.requestKey);
     this.onProgress?.();
+  }
+  release(call: Call) {
+    return this.db.release(call);
   }
 }
