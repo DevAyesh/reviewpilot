@@ -1,4 +1,6 @@
 import { minimatch } from "minimatch";
+import { countTokens as cl100k } from "gpt-tokenizer/encoding/cl100k_base";
+import { countTokens as o200k } from "gpt-tokenizer/encoding/o200k_base";
 export type ChangedFile = {
   path: string;
   status: string;
@@ -106,7 +108,10 @@ export function parsePatch(patch: string): Line[][] {
   }
   return old || next ? [] : hunks;
 }
-export const estimate = (s: string) => Buffer.byteLength(s) + 32;
+// Treat special-token spellings in untrusted code as literal text.
+const literal = { disallowedSpecial: new Set<string>() };
+export const estimate = (s: string) =>
+  Math.max(o200k(s, literal), cl100k(s, literal));
 export function chunksFor(file: ChangedFile, hunks: Line[][], size = 48) {
   const chunks: Chunk[] = [];
   for (const h of hunks)

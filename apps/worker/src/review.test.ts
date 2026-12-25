@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { MockGitHub } from "./github.js";
 import {
   MockLLMProvider,
+  monthlyMinimum,
+  promptTokens,
   SUMMARY_PROMPT_V1,
   findings,
   TokenBudget,
@@ -18,7 +20,7 @@ import {
   type Finding,
   type ReviewJob,
 } from "../../../packages/shared/src/types.js";
-import { chunksFor, estimate, parsePatch, prepare } from "./diff.js";
+import { chunksFor, parsePatch, prepare } from "./diff.js";
 import files from "../../../fixtures/changed-files.json" with { type: "json" };
 const signal = new AbortController().signal;
 const job: ReviewJob = {
@@ -187,7 +189,7 @@ describe("review job", () => {
             input: 200,
             output: 20,
           }
-        : { text: '{"findings":[]}', input: 1100, output: 500 },
+        : { text: '{"findings":[]}', input: 300, output: 500 },
     );
     const send = vi.spyOn(gh, "comment");
     await runReview(
@@ -195,15 +197,13 @@ describe("review job", () => {
       gh,
       memory(),
       { complete },
-      { ...limits, monthly: 5000 },
+      { ...limits, monthly: 3000 },
       signal,
     );
     expect(complete).toHaveBeenCalledTimes(3);
     const [system, input, output] = complete.mock.calls[2]!;
     expect(system).toBe(SUMMARY_PROMPT_V1);
-    expect(estimate(system) + estimate(input) + output).toBeLessThanOrEqual(
-      1800,
-    );
+    expect(promptTokens(system, input) + output).toBeLessThanOrEqual(1400);
     expect(JSON.parse(input)).toMatchObject({
       skipped: 6,
       diffDigest: expect.stringContaining("file1.ts"),
@@ -270,11 +270,27 @@ describe("review job", () => {
     await runReview(job, gh, db, new MockLLMProvider(), limits, signal);
     expect(send).not.toHaveBeenCalled();
   });
+  it("can review and summarize a small change at the monthly minimum", async () => {
+    const gh = new MockGitHub();
+    const db = memory();
+    const llm = new MockLLMProvider();
+    const complete = vi.spyOn(llm, "complete");
+    await runReview(
+      job,
+      gh,
+      db,
+      llm,
+      { ...limits, monthly: monthlyMinimum },
+      signal,
+    );
+    expect(db.claimBudgetNotice).not.toHaveBeenCalled();
+    expect(complete.mock.calls.at(-1)?.[0]).toBe(SUMMARY_PROMPT_V1);
+  });
   it("honors token budget with a single short notice", async () => {
     const gh = new MockGitHub(),
       db = memory(),
       send = vi.spyOn(gh, "comment");
-    db.monthlyUsed = async () => 100_000;
+    db.monthlyUsed = async () => limits.monthly - monthlyMinimum + 1;
     await runReview(job, gh, db, new MockLLMProvider(), limits, signal);
     db.claimBudgetNotice = async () => false;
     await runReview(job, gh, db, new MockLLMProvider(), limits, signal);

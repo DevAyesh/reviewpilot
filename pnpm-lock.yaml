@@ -35,6 +35,9 @@ importers:
       express-rate-limit:
         specifier: ^7.5.0
         version: 7.5.1(express@5.3.0)
+      gpt-tokenizer:
+        specifier: 4.1.2
+        version: 4.1.2
       helmet:
         specifier: ^8.1.0
         version: 8.3.1
@@ -191,6 +194,9 @@ importers:
       dotenv:
         specifier: ^16.6.0
         version: 16.6.1
+      gpt-tokenizer:
+        specifier: 4.1.2
+        version: 4.1.2
       ioredis:
         specifier: ^5.8.0
         version: 5.11.1
@@ -1929,6 +1935,9 @@ packages:
   gopd@1.2.0:
     resolution: {integrity: sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==}
     engines: {node: '>= 0.4'}
+
+  gpt-tokenizer@4.1.2:
+    resolution: {integrity: sha512-5GwcLcZd6IqCdrGTTPcoKqbJk8cCWHHsoTHR/uQGZKT29CFcnJEg69qisGbKesQpzxRq9yQO4lBgsaZ8SawcGQ==}
 
   has-flag@4.0.0:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
@@ -4659,6 +4668,8 @@ snapshots:
   globals@14.0.0: {}
 
   gopd@1.2.0: {}
+
+  gpt-tokenizer@4.1.2: {}
 
   has-flag@4.0.0: {}
 

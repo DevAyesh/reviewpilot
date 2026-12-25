@@ -4,9 +4,11 @@ import { MockGitHub } from "./github.js";
 import {
   findings,
   InvalidReviewResponse,
+  promptTokens,
   REVIEW_PROMPT_V1,
   SUMMARY_PROMPT_V1,
   summary,
+  summaryReserve,
   TokenBudget,
   type LLMProvider,
 } from "./llm.js";
@@ -36,6 +38,34 @@ const completion = (text: string) => ({ text, input: 5, output: 3 });
 const encode = (items: unknown[]) => JSON.stringify({ findings: items });
 
 describe("model output bounds", () => {
+  it("accounts for message framing, output and the protected reserve on each call", async () => {
+    const complete = vi
+      .fn<LLMProvider["complete"]>()
+      .mockResolvedValue(completion(encode([])));
+    const input = '{"diff":"日本語"}';
+    const reserve = summaryReserve(24000);
+    expect(summaryReserve(2000)).toBe(627);
+    expect(summaryReserve(5000)).toBe(1000);
+    expect(reserve).toBe(2003);
+    const required = promptTokens(REVIEW_PROMPT_V1, input) + 600 + reserve;
+    expect(promptTokens(REVIEW_PROMPT_V1, "")).toBe(178 + 32);
+    await findings(
+      { complete },
+      input,
+      new TokenBudget(required - 1),
+      signal,
+      reserve,
+    );
+    expect(complete).not.toHaveBeenCalled();
+    await findings(
+      { complete },
+      input,
+      new TokenBudget(required),
+      signal,
+      reserve,
+    );
+    expect(complete).toHaveBeenCalledOnce();
+  });
   it("fits JSON-escaped diff data, prompt and output into the remaining budget", async () => {
     const complete = vi
       .fn<LLMProvider["complete"]>()

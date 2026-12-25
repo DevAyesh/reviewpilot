@@ -11,8 +11,10 @@ import {
   diffDigest,
   findings,
   InvalidReviewResponse,
+  monthlyMinimum,
   reviewInput,
   summary,
+  summaryReserve,
   TokenBudget,
   type LLMProvider,
 } from "./llm.js";
@@ -245,7 +247,7 @@ export async function runReview(
   const now = new Date();
   const monthlyRemaining = limits.monthly - (await db.monthlyUsed(job, now));
   const available = Math.min(limits.maxTokens, monthlyRemaining);
-  if (monthlyRemaining < 2500) {
+  if (monthlyRemaining < monthlyMinimum) {
     const reason = await stopReason();
     if (reason) {
       await skip(reason);
@@ -273,10 +275,7 @@ export async function runReview(
     skippedSet = new Set(skipped);
   const reviewed: Chunk[] = [];
   // Let the first review run even on a small budget, then protect the summary.
-  const summaryReserve = Math.min(
-    4096,
-    Math.max(1200, Math.floor(available / 5)),
-  );
+  const reserve = summaryReserve(available);
   for (const chunk of chunks) {
     signal.throwIfAborted();
     let result: Finding[] | undefined;
@@ -286,7 +285,7 @@ export async function runReview(
         reviewInput(chunk, pr, settings),
         budget,
         signal,
-        reviewed.length ? summaryReserve : 0,
+        reviewed.length ? reserve : 0,
       );
     } catch (error) {
       if (!(error instanceof InvalidReviewResponse)) throw error;
