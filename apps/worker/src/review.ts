@@ -8,6 +8,7 @@ import {
 } from "../../../packages/shared/src/types.js";
 import { prepare, type ChangedFile, type Chunk } from "./diff.js";
 import {
+  extendDigest,
   findings,
   InvalidReviewResponse,
   reviewInput,
@@ -271,6 +272,12 @@ export async function runReview(
     prior = await db.prior(job),
     skippedSet = new Set(skipped);
   let reviewedChunks = 0;
+  let diffDigest = "";
+  // Let the first review run even on a small budget, then protect the summary.
+  const summaryReserve = Math.min(
+    4096,
+    Math.max(1200, Math.floor(available / 5)),
+  );
   for (const chunk of chunks) {
     signal.throwIfAborted();
     let result: Finding[] | undefined;
@@ -280,6 +287,7 @@ export async function runReview(
         reviewInput(chunk, pr, settings),
         budget,
         signal,
+        reviewedChunks ? summaryReserve : 0,
       );
     } catch (error) {
       if (!(error instanceof InvalidReviewResponse)) throw error;
@@ -291,6 +299,7 @@ export async function runReview(
       continue;
     }
     reviewedChunks++;
+    diffDigest = extendDigest(diffDigest, chunk);
     for (const f of result) {
       const row = acceptable(chunk, f, settings);
       if (
@@ -311,13 +320,12 @@ export async function runReview(
   const s = reviewedChunks
     ? await summary(
         llm,
-        JSON.stringify({
+        {
           title: pr.title,
-          findings: items
-            .map((f) => ({ title: f.title, severity: f.severity }))
-            .slice(0, 12),
+          findings: items,
+          diffDigest,
           skipped: skippedSet.size,
-        }),
+        },
         budget,
         signal,
       )

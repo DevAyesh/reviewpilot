@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MockGitHub } from "./github.js";
 import {
   MockLLMProvider,
+  SUMMARY_PROMPT_V1,
   findings,
   TokenBudget,
   type LLMProvider,
@@ -17,7 +18,7 @@ import {
   type Finding,
   type ReviewJob,
 } from "../../../packages/shared/src/types.js";
-import { chunksFor, parsePatch, prepare } from "./diff.js";
+import { chunksFor, estimate, parsePatch, prepare } from "./diff.js";
 import files from "../../../fixtures/changed-files.json" with { type: "json" };
 const signal = new AbortController().signal;
 const job: ReviewJob = {
@@ -113,6 +114,82 @@ describe("finding fingerprints", () => {
   });
 });
 describe("review job", () => {
+  it("redacts before clipping the summary digest and keeps UTF-8 intact", async () => {
+    const gh = new MockGitHub();
+    const secret = "ghp_" + "x".repeat(32);
+    vi.spyOn(gh, "files").mockResolvedValue([
+      {
+        path: "a.ts",
+        status: "added",
+        patch:
+          "@@ -0,0 +1 @@\n+" +
+          "a".repeat(2020) +
+          " " +
+          secret +
+          "日".repeat(100),
+      },
+    ]);
+    const llm = new MockLLMProvider();
+    const complete = vi.spyOn(llm, "complete");
+    await runReview(
+      { ...job, title: "a".repeat(246) + " " + secret },
+      gh,
+      memory(),
+      llm,
+      limits,
+      signal,
+    );
+    const [system, input] = complete.mock.calls[1]!;
+    expect(system).toBe(SUMMARY_PROMPT_V1);
+    const { diffDigest } = JSON.parse(input);
+    expect(diffDigest).toContain("a.ts");
+    expect(diffDigest).toContain("[redacted]");
+    expect(diffDigest).not.toContain("\uFFFD");
+    expect(Buffer.byteLength(diffDigest)).toBeGreaterThan(2045);
+    expect(Buffer.byteLength(diffDigest)).toBeLessThanOrEqual(2048);
+    for (const [, data] of complete.mock.calls)
+      expect(data).not.toContain("ghp_");
+  });
+  it("reserves summary capacity and excludes chunks skipped for budget", async () => {
+    const gh = new MockGitHub();
+    vi.spyOn(gh, "files").mockResolvedValue(
+      Array.from({ length: 8 }, (_, i) => ({
+        path: "file" + i + ".ts",
+        status: "added",
+        patch: "@@ -0,0 +1 @@\n+run();",
+      })),
+    );
+    const complete = vi.fn<LLMProvider["complete"]>(async (system) =>
+      system === SUMMARY_PROMPT_V1
+        ? {
+            text: '{"changed":"Added calls.","risk":"low","concerns":[]}',
+            input: 200,
+            output: 20,
+          }
+        : { text: '{"findings":[]}', input: 1100, output: 500 },
+    );
+    const send = vi.spyOn(gh, "comment");
+    await runReview(
+      job,
+      gh,
+      memory(),
+      { complete },
+      { ...limits, monthly: 5000 },
+      signal,
+    );
+    expect(complete).toHaveBeenCalledTimes(3);
+    const [system, input, output] = complete.mock.calls[2]!;
+    expect(system).toBe(SUMMARY_PROMPT_V1);
+    expect(estimate(system) + estimate(input) + output).toBeLessThanOrEqual(
+      1800,
+    );
+    expect(JSON.parse(input)).toMatchObject({
+      skipped: 6,
+      diffDigest: expect.stringContaining("file1.ts"),
+    });
+    expect(input).not.toContain("file2.ts");
+    expect(send.mock.calls[0]?.[1]).toContain("Added calls.");
+  });
   it("posts one COMMENT containing mapped findings, summary and skipped files", async () => {
     const gh = new MockGitHub(),
       db = memory(),
