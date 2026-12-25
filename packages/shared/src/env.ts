@@ -63,7 +63,7 @@ export const envSchema = z
           .map((ip) => ip.trim())
           .filter(Boolean),
       )
-      .pipe(z.array(z.string().ip())),
+      .pipe(z.array(z.union([z.ipv4(), z.ipv6()]))),
   })
   .superRefine((v, c) => {
     const required = (key: keyof typeof v) => {

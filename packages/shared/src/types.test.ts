@@ -1,7 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { Finding, GhId, JobSchema, mergeSettings, Settings } from "./types.js";
+import {
+  Finding,
+  GhId,
+  JobSchema,
+  mergeSettings,
+  Settings,
+  SettingsOverride,
+} from "./types.js";
 import { loadEnv } from "./env.js";
 describe("boundaries", () => {
+  it("does not inject defaults into PATCH or YAML overrides", () => {
+    expect(SettingsOverride.parse({})).toEqual({});
+    expect(SettingsOverride.parse({ enabled: false })).toEqual({
+      enabled: false,
+    });
+    const stored = {
+      enabled: false,
+      minSeverity: "high",
+      categories: ["bug"],
+      maxComments: 0,
+      ignore: ["vendor/**"],
+      rules: "review units",
+      language: "French",
+    };
+    expect(mergeSettings(stored, {})).toEqual(stored);
+    expect(
+      SettingsOverride.safeParse({ rules: "abc", extra: true }).success,
+    ).toBe(false);
+    expect(GhId.safeParse(Number.MAX_SAFE_INTEGER + 1).success).toBe(false);
+  });
   it("merges explicit overrides without resetting dashboard values", () =>
     expect(
       mergeSettings({ enabled: false, maxComments: 4 }, { enabled: true }),
