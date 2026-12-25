@@ -7,11 +7,15 @@ import {
   type Settings,
 } from "../../../packages/shared/src/types.js";
 import { prepare, type ChangedFile, type Chunk } from "./diff.js";
+import { digest, Journal, type CallStore } from "./checkpoints.js";
 import {
+  diffDigest,
   findings,
   InvalidReviewResponse,
+  monthlyMinimum,
   reviewInput,
   summary,
+  summaryReserve,
   TokenBudget,
   type LLMProvider,
 } from "./llm.js";
@@ -53,7 +57,7 @@ export interface GitHubReview {
   ): Promise<Posted>;
 }
 type Stats = { summary: string; input: number; output: number; cost: number };
-export interface ReviewStore {
+export interface ReviewStore extends CallStore {
   options(job: ReviewJob): Promise<{ active: boolean; config: unknown }>;
   begin(job: ReviewJob): Promise<{ id: string; done: boolean }>;
   monthlyUsed(job: ReviewJob, now: Date): Promise<number>;
@@ -76,17 +80,15 @@ export type Limits = {
   inputRate: number;
   outputRate: number;
 };
-export function fingerprint(file: string, f: Finding) {
+function fingerprint(chunk: Chunk, f: Finding) {
+  // Overlapping chunks can end mid-context. Use the same side of the full hunk.
+  const coordinate = f.side === "RIGHT" ? "next" : "old";
+  const context = [-1, 0, 1].map((offset) => {
+    const line = chunk.hunk.find((l) => l[coordinate] === f.line + offset);
+    return line?.text.trim().replace(/\s+/g, " ") ?? null;
+  });
   return createHash("sha256")
-    .update(
-      JSON.stringify([
-        file,
-        f.line,
-        f.side,
-        f.category,
-        f.message.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim(),
-      ]),
-    )
+    .update(JSON.stringify([chunk.file, f.side, f.category, context]))
     .digest("hex");
 }
 export function acceptable(
@@ -107,17 +109,16 @@ export function acceptable(
   );
   if (!match) return;
   // Only format a single replacement on a real added line.
+  const code = row.suggestion?.replace(/\p{Bidi_Control}/gu, "");
   const suggestion =
-    row.side === "RIGHT" &&
-    row.suggestion &&
-    !/[\r\n]|\x60\x60\x60/.test(row.suggestion)
-      ? row.suggestion
+    row.side === "RIGHT" && code && !/[\r\n]|\x60\x60\x60/.test(code)
+      ? code
       : null;
   return {
     ...row,
     suggestion,
     file: chunk.file,
-    fingerprint: fingerprint(chunk.file, row),
+    fingerprint: fingerprint(chunk, row),
   };
 }
 export function clean(s: string) {
@@ -162,10 +163,11 @@ export async function runReview(
   job: ReviewJob,
   gh: GitHubReview,
   db: ReviewStore,
-  llm: LLMProvider,
+  llm: LLMProvider & { modelKey: string },
   limits: Limits,
   signal: AbortSignal,
   dryRun?: (result: DryRunResult) => void,
+  onProgress?: () => void,
 ) {
   // Do not reserve the unique live review row for this PR head in dry-run mode.
   const begin = dryRun ? { id: "", done: false } : await db.begin(job);
@@ -245,8 +247,15 @@ export async function runReview(
   }
   const now = new Date();
   const monthlyRemaining = limits.monthly - (await db.monthlyUsed(job, now));
-  const available = Math.min(limits.maxTokens, monthlyRemaining);
-  if (monthlyRemaining < 2500) {
+  const history = dryRun ? undefined : await db.resume(id, job.installationId);
+  const lowMonthly = monthlyRemaining < monthlyMinimum;
+  const available = lowMonthly
+    ? 0
+    : Math.max(
+        0,
+        Math.min(limits.maxTokens - (history?.used ?? 0), monthlyRemaining),
+      );
+  const budgetNotice = async () => {
     const reason = await stopReason();
     if (reason) {
       await skip(reason);
@@ -259,20 +268,34 @@ export async function runReview(
       await gh.comment(job, note + "\n\n" + marker, [], signal);
     }
     await skip(note);
-    return;
-  }
+  };
+  if (lowMonthly && !history?.results.size) return budgetNotice();
   const files = await gh.files(job, signal);
   const { chunks, skipped } = prepare(files, {
     maxFiles: limits.maxFiles,
     maxLines: limits.maxLines,
-    maxTokens: available,
+    // Keep the selection stable as paid calls reduce the remaining budget.
+    maxTokens: limits.maxTokens,
     ignore: settings.ignore,
   });
-  const budget = new TokenBudget(available),
+  const journal =
+    history &&
+    new Journal(
+      db,
+      id,
+      job.installationId,
+      limits,
+      history,
+      digest([job.installationId, llm.modelKey, settings]),
+      onProgress,
+    );
+  const budget = new TokenBudget(available, journal),
     unique = new Map<string, Positioned>(),
     prior = await db.prior(job),
     skippedSet = new Set(skipped);
-  let reviewedChunks = 0;
+  const reviewed: Chunk[] = [];
+  // Let the first review run even on a small budget, then protect the summary.
+  const reserve = summaryReserve(available);
   for (const chunk of chunks) {
     signal.throwIfAborted();
     let result: Finding[] | undefined;
@@ -282,6 +305,8 @@ export async function runReview(
         reviewInput(chunk, pr, settings),
         budget,
         signal,
+        reviewed.length ? reserve : 0,
+        digest([chunk.file, chunk.rendered]),
       );
     } catch (error) {
       if (!(error instanceof InvalidReviewResponse)) throw error;
@@ -292,7 +317,7 @@ export async function runReview(
       skippedSet.add(chunk.file + " (token limit; may be partial)");
       continue;
     }
-    reviewedChunks++;
+    reviewed.push(chunk);
     for (const f of result) {
       const row = acceptable(chunk, f, settings);
       if (
@@ -303,6 +328,7 @@ export async function runReview(
         unique.set(row.fingerprint, row);
     }
   }
+  if (lowMonthly && !reviewed.length) return budgetNotice();
   const items = [...unique.values()]
     .sort(
       (a, b) =>
@@ -310,16 +336,17 @@ export async function runReview(
         b.confidence - a.confidence,
     )
     .slice(0, settings.maxComments);
+  const reviewedChunks = reviewed.length;
   const s = reviewedChunks
     ? await summary(
         llm,
-        JSON.stringify({
+        {
           title: pr.title,
-          findings: items
-            .map((f) => ({ title: f.title, severity: f.severity }))
-            .slice(0, 12),
+          findings: items,
+          diffDigest: diffDigest(reviewed),
+          sourceHash: digest(reviewed.map((c) => [c.file, c.rendered])),
           skipped: skippedSet.size,
-        }),
+        },
         budget,
         signal,
       )

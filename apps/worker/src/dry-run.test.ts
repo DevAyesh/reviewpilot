@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { queueNamesFor } from "../../../packages/shared/src/queues.js";
 import type { ReviewJob } from "../../../packages/shared/src/types.js";
 import { MockGitHub } from "./github.js";
+import { memoryCalls } from "../../../fixtures/checkpoint-store.js";
 import { MockLLMProvider } from "./llm.js";
 import { runReview, type ReviewStore } from "./review.js";
 
@@ -25,6 +26,7 @@ const limits = {
 const signal = new AbortController().signal;
 function memory(used = 0): ReviewStore {
   return {
+    ...memoryCalls(),
     options: vi.fn(async () => ({ active: true, config: {} })),
     begin: vi.fn(async () => ({ id: "review-test", done: false })),
     monthlyUsed: vi.fn(async () => used),
@@ -61,6 +63,9 @@ describe("dry-run reviews", () => {
     });
     for (const fn of [
       db.begin,
+      db.resume,
+      db.reserve,
+      db.settle,
       db.staged,
       db.stage,
       db.finish,

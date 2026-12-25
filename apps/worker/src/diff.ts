@@ -1,4 +1,7 @@
 import { minimatch } from "minimatch";
+import { redactHunks } from "./redact.js";
+import { countTokens as cl100k } from "gpt-tokenizer/encoding/cl100k_base";
+import { countTokens as o200k } from "gpt-tokenizer/encoding/o200k_base";
 export type ChangedFile = {
   path: string;
   status: string;
@@ -16,6 +19,7 @@ export type Chunk = {
   file: string;
   language: string;
   lines: Line[];
+  hunk: readonly Line[];
   rendered: string;
   tokens: number;
 };
@@ -105,10 +109,13 @@ export function parsePatch(patch: string): Line[][] {
   }
   return old || next ? [] : hunks;
 }
-export const estimate = (s: string) => Buffer.byteLength(s) + 32;
+// Treat special-token spellings in untrusted code as literal text.
+const literal = { disallowedSpecial: new Set<string>() };
+export const estimate = (s: string) =>
+  Math.max(o200k(s, literal), cl100k(s, literal));
 export function chunksFor(file: ChangedFile, hunks: Line[][], size = 48) {
   const chunks: Chunk[] = [];
-  for (const h of hunks)
+  for (const h of redactHunks(hunks))
     for (let i = 0; i < h.length; i += size) {
       if (!h.slice(i, i + size).some((l) => l.kind !== "context")) continue;
       const lines = h.slice(Math.max(0, i - 3), i + size + 3);
@@ -127,6 +134,7 @@ export function chunksFor(file: ChangedFile, hunks: Line[][], size = 48) {
         language:
           extensions[file.path.split(".").pop()?.toLowerCase() ?? ""] ?? "text",
         lines,
+        hunk: h,
         rendered,
         tokens: estimate(rendered) + estimate(file.path),
       });

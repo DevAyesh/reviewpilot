@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import files from "../../../fixtures/changed-files.json" with { type: "json" };
-import { chunksFor, ignored, parsePatch, prepare } from "./diff.js";
+import { chunksFor, estimate, ignored, parsePatch, prepare } from "./diff.js";
+describe("token estimates", () => {
+  // Reference counts for literal text in o200k_base and cl100k_base.
+  it.each([
+    ["你好，世界！日本語で説明してください。مرحبا بالعالم", 14, 28],
+    ["(()=>{for(let i=0;i<1e4;++i)a[i]=b[i]^0xff})();".repeat(10), 230, 230],
+    ["<|endoftext|>", 7, 7],
+  ] as const)("counts literal input case %#", (input, modern, legacy) => {
+    expect(estimate(input)).toBe(Math.max(modern, legacy));
+    expect(estimate(input)).toBeLessThan(Buffer.byteLength(input));
+  });
+});
 describe("unified diff", () => {
   it("maps both sides with independent numbers", () => {
     expect(parsePatch(files[0]?.patch ?? "")[0]).toMatchObject([
@@ -33,7 +44,7 @@ describe("unified diff", () => {
       r.chunks.find((c) => c.file === "src/renamed.ts")?.lines.at(-1)?.next,
     ).toBe(2);
     expect(
-      prepare(files, { maxFiles: 1, maxLines: 20, maxTokens: 100, ignore: [] })
+      prepare(files, { maxFiles: 1, maxLines: 20, maxTokens: 10, ignore: [] })
         .chunks,
     ).toEqual([]);
   });

@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+import OpenAI from "openai";
 import { MockGitHub } from "./github.js";
+import { digest } from "./checkpoints.js";
+import { memoryCalls } from "../../../fixtures/checkpoint-store.js";
 import {
   MockLLMProvider,
+  monthlyMinimum,
+  promptTokens,
+  SUMMARY_PROMPT_V1,
   findings,
   TokenBudget,
   type LLMProvider,
@@ -14,9 +20,10 @@ import {
 } from "./review.js";
 import {
   Settings,
+  type Finding,
   type ReviewJob,
 } from "../../../packages/shared/src/types.js";
-import { prepare } from "./diff.js";
+import { chunksFor, parsePatch, prepare } from "./diff.js";
 import files from "../../../fixtures/changed-files.json" with { type: "json" };
 const signal = new AbortController().signal;
 const job: ReviewJob = {
@@ -38,6 +45,7 @@ const limits = {
 };
 function memory(): ReviewStore {
   return {
+    ...memoryCalls(),
     options: vi.fn(async () => ({ active: true, config: {} })),
     begin: vi.fn(async () => ({ id: "review-test", done: false })),
     monthlyUsed: vi.fn(async () => 0),
@@ -48,7 +56,405 @@ function memory(): ReviewStore {
     finish: vi.fn(async () => {}),
   };
 }
+describe("resumable reviews", () => {
+  it("releases repeated 429 reservations and counts only successful calls", async () => {
+    const gh = new MockGitHub(),
+      db = memory(),
+      llm = new MockLLMProvider();
+    const error = new OpenAI.RateLimitError(429, {}, "limited", new Headers());
+    const complete = vi
+      .spyOn(llm, "complete")
+      .mockRejectedValueOnce(error)
+      .mockRejectedValueOnce(error);
+    const usage = async () =>
+      (await db.resume("review-test", job.installationId)).used;
+    db.monthlyUsed = usage;
+    const run = () =>
+      runReview(
+        job,
+        gh,
+        db,
+        llm,
+        { ...limits, maxFiles: 1, maxTokens: 1600, monthly: 1600 },
+        signal,
+      );
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(run()).rejects.toBe(error);
+      expect(await usage()).toBe(0);
+    }
+    await run();
+    expect(complete).toHaveBeenCalledTimes(4);
+    expect(db.release).toHaveBeenCalledTimes(2);
+    const settled = vi.mocked(db.settle).mock.calls;
+    expect(settled.map(([call]) => call.kind)).toEqual(["findings", "summary"]);
+    expect(await usage()).toBe(
+      settled.reduce((total, [, u]) => total + u.input + u.output, 0),
+    );
+  });
+  it.each([400, 401, 403, 404])(
+    "releases an explicit provider rejection (%i)",
+    async (status) => {
+      const db = memory(),
+        llm = new MockLLMProvider();
+      const error = OpenAI.APIError.generate(
+        status,
+        {},
+        "rejected",
+        new Headers(),
+      );
+      vi.spyOn(llm, "complete").mockRejectedValueOnce(error);
+      await expect(
+        runReview(job, new MockGitHub(), db, llm, limits, signal),
+      ).rejects.toBe(error);
+      expect(db.release).toHaveBeenCalledWith(
+        vi.mocked(db.reserve).mock.calls[0]![0],
+      );
+      expect(db.settle).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    new OpenAI.APIConnectionTimeoutError(),
+    new OpenAI.APIUserAbortError(),
+    new OpenAI.APIConnectionError({}),
+    Object.assign(new Error("non-provider failure"), { status: 429 }),
+    OpenAI.APIError.generate(409, {}, "conflict", new Headers()),
+    OpenAI.APIError.generate(422, {}, "unclassified", new Headers()),
+    OpenAI.APIError.generate(408, {}, "timeout", new Headers()),
+    OpenAI.APIError.generate(503, {}, "unavailable", new Headers()),
+  ])("retains the full reservation after $name", async (error) => {
+    const db = memory(),
+      llm = new MockLLMProvider();
+    vi.spyOn(llm, "complete").mockRejectedValueOnce(error);
+    await expect(
+      runReview(job, new MockGitHub(), db, llm, limits, signal),
+    ).rejects.toBe(error);
+    const reserved = vi.mocked(db.reserve).mock.calls[0]![1];
+    expect(reserved).toBeGreaterThan(0);
+    expect((await db.resume("review-test", job.installationId)).used).toBe(
+      reserved,
+    );
+    expect(db.release).not.toHaveBeenCalled();
+    expect(db.settle).not.toHaveBeenCalled();
+  });
+  it("resumes at repair after an invalid response and keys on both prompts", async () => {
+    const gh = new MockGitHub(),
+      db = memory(),
+      llm = new MockLLMProvider();
+    const controller = new AbortController();
+    const complete = vi
+      .spyOn(llm, "complete")
+      .mockImplementationOnce(async () => {
+        controller.abort();
+        return { text: "invalid", input: 12, output: 3 };
+      });
+    const options = { ...limits, maxFiles: 1 };
+    await expect(
+      runReview(job, gh, db, llm, options, controller.signal),
+    ).rejects.toThrow();
+    await runReview(job, gh, db, llm, options, signal);
+    const [prompt, input, maxOutput] = complete.mock.calls[0]!;
+    const repair = complete.mock.calls[1]![0];
+    expect(repair).toContain("Repair:");
+    const calls = vi.mocked(db.reserve).mock.calls.map(([call]) => call);
+    expect(calls.map((c) => c.kind)).toEqual(["findings", "repair", "summary"]);
+    const { file, diff } = JSON.parse(input);
+    const scope = digest([
+      job.installationId,
+      llm.modelKey,
+      Settings.parse({}),
+    ]);
+    const key = digest([
+      scope,
+      "findings-v1",
+      prompt,
+      repair.slice(prompt.length),
+      maxOutput,
+      digest([file, diff]),
+      input,
+    ]);
+    expect(calls[0]?.requestKey).toBe(key);
+    expect(calls[1]?.requestKey).toBe(key);
+  });
+  it("settles a response arriving at timeout and resumes with the next chunk", async () => {
+    const gh = new MockGitHub(),
+      db = memory(),
+      llm = new MockLLMProvider();
+    const controller = new AbortController();
+    const complete = vi
+      .spyOn(llm, "complete")
+      .mockImplementationOnce(async () => {
+        controller.abort();
+        return { text: '{"findings":[]}', input: 30, output: 5 };
+      });
+    await expect(
+      runReview(job, gh, db, llm, limits, controller.signal),
+    ).rejects.toThrow();
+    expect(db.settle).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "findings" }),
+      { input: 30, output: 5, cost: 0 },
+      { findings: [] },
+    );
+    await runReview(job, gh, db, llm, limits, signal);
+    expect(complete).toHaveBeenCalledTimes(4);
+    expect(complete.mock.calls[1]![1]).not.toBe(complete.mock.calls[0]![1]);
+    expect(db.stage).toHaveBeenCalledOnce();
+  });
+  it("publishes cached findings and summary after staging fails even at zero monthly balance", async () => {
+    const gh = new MockGitHub(),
+      db = memory(),
+      llm = new MockLLMProvider();
+    const complete = vi.spyOn(llm, "complete");
+    const send = vi.spyOn(gh, "comment");
+    vi.mocked(db.stage).mockRejectedValueOnce(new Error("stage failed"));
+    await expect(runReview(job, gh, db, llm, limits, signal)).rejects.toThrow(
+      "stage failed",
+    );
+    expect(complete).toHaveBeenCalledTimes(4);
+    db.monthlyUsed = async () => limits.monthly;
+    await runReview(job, gh, db, llm, limits, signal);
+    expect(complete).toHaveBeenCalledTimes(4);
+    expect(db.claimBudgetNotice).not.toHaveBeenCalled();
+    expect(send.mock.calls[0]![1]).toContain("changes invoice total");
+    expect(send.mock.calls[0]![2]).toHaveLength(1);
+  });
+  it("charges invalid, repair and invalid summary separately without replaying them", async () => {
+    const gh = new MockGitHub(),
+      db = memory();
+    const complete = vi
+      .fn<LLMProvider["complete"]>()
+      .mockResolvedValueOnce({ text: "bad", input: 11, output: 2 })
+      .mockResolvedValueOnce({ text: '{"findings":[]}', input: 12, output: 3 })
+      .mockResolvedValueOnce({ text: "bad summary", input: 13, output: 4 });
+    const run = () =>
+      runReview(
+        job,
+        gh,
+        db,
+        { modelKey: "fixture", complete },
+        { ...limits, maxFiles: 1, inputRate: 1, outputRate: 2 },
+        signal,
+      );
+    vi.mocked(db.stage).mockRejectedValueOnce(new Error("stage failed"));
+    await expect(run()).rejects.toThrow("stage failed");
+    await run();
+    expect(complete).toHaveBeenCalledTimes(3);
+    const calls = vi.mocked(db.settle).mock.calls;
+    expect(
+      calls.map(([call, usage, result]) => [call.kind, usage.cost, result]),
+    ).toEqual([
+      ["findings", 0.000015, null],
+      ["repair", 0.000018, { findings: [] }],
+      ["summary", 0.000021, null],
+    ]);
+    expect(new Set(calls.map(([call]) => call.id)).size).toBe(3);
+  });
+  it("retains an uncertain reservation after a failed settlement without paying for a repair", async () => {
+    const gh = new MockGitHub(),
+      db = memory(),
+      llm = new MockLLMProvider();
+    const complete = vi.spyOn(llm, "complete");
+    vi.mocked(db.settle).mockRejectedValueOnce(new Error("write failed"));
+    const run = () =>
+      runReview(job, gh, db, llm, { ...limits, maxTokens: 1500 }, signal);
+    await expect(run()).rejects.toThrow("write failed");
+    await run();
+    expect(complete).toHaveBeenCalledOnce();
+    expect(db.reserve).toHaveBeenCalledOnce();
+    expect(db.settle).toHaveBeenCalledOnce();
+  });
+  it.each(["model", "settings", "diff", "metadata"])(
+    "invalidates saved results after a %s change",
+    async (change) => {
+      const gh = new MockGitHub(),
+        db = memory(),
+        llm = new MockLLMProvider();
+      const complete = vi.spyOn(llm, "complete");
+      const provider = {
+        complete: llm.complete.bind(llm),
+        modelKey: "fixture",
+      };
+      const options = { ...limits, maxFiles: 1 };
+      vi.mocked(db.stage).mockRejectedValueOnce(new Error("stage failed"));
+      await expect(
+        runReview(job, gh, db, provider, options, signal),
+      ).rejects.toThrow("stage failed");
+      if (change === "model") provider.modelKey = "other";
+      if (change === "settings")
+        db.options = async () => ({ active: true, config: { maxComments: 2 } });
+      if (change === "diff")
+        vi.spyOn(gh, "files").mockResolvedValue([
+          {
+            path: "src/deleted.ts",
+            status: "removed",
+            patch: "@@ -1 +0,0 @@\n-changed();",
+          },
+        ]);
+      const current =
+        change === "metadata" ? { ...job, title: "different title" } : job;
+      await runReview(current, gh, db, provider, options, signal);
+      expect(complete).toHaveBeenCalledTimes(4);
+    },
+  );
+});
+describe("finding fingerprints", () => {
+  const file = { path: "src/test.ts", status: "modified" };
+  const settings = Settings.parse({});
+  const row = {
+    line: 2,
+    side: "RIGHT",
+    category: "bug",
+    severity: "medium",
+    confidence: 0.9,
+    title: "Check units",
+    message: "Convert cents to dollars.",
+  } as const;
+  const patch =
+    "@@ -1,3 +1,3 @@\n before();\n-old();\n+return cents;\n after();";
+  function identify(diff: string, finding: Finding = row) {
+    const chunk = chunksFor(file, parsePatch(diff))[0]!;
+    return acceptable(chunk, finding, settings)!.fingerprint;
+  }
+  it("survives shifts, rewording and whitespace, but tracks all three lines", () => {
+    const original = identify(patch);
+    expect(original).toMatch(/^[a-f0-9]{64}$/);
+    expect(
+      identify(
+        patch.replace("+1,3", "+9,3").replace("+return ", "+  return   "),
+        {
+          ...row,
+          line: 10,
+          message: "The result is still in cents.",
+        },
+      ),
+    ).toBe(original);
+    for (const token of ["before", "cents", "after"]) {
+      expect(identify(patch.replace(token, token.toUpperCase()))).not.toBe(
+        original,
+      );
+    }
+    expect(identify(patch.replace("old()", "other()"))).toBe(original);
+  });
+  it("keeps missing neighbours distinct from blank lines and skips opposite-side changes", () => {
+    const left = { ...row, side: "LEFT" as const };
+    const single = "@@ -2 +2 @@\n-old();\n+new();";
+    expect(identify(single, left)).toBe(
+      identify(single.replace("new", "other"), left),
+    );
+    expect(identify(single, left)).not.toBe(
+      identify("@@ -1,2 +2 @@\n-\n-old();\n+new();", left),
+    );
+  });
+  it("uses consistent neighbours at overlapping chunk edges", () => {
+    const chunks = chunksFor(
+      file,
+      parsePatch("@@ -0,0 +1,6 @@\n+a\n+b\n+c\n+d\n+e\n+f"),
+      1,
+    );
+    const ids = chunks
+      .slice(0, 2)
+      .map(
+        (chunk) =>
+          acceptable(chunk, { ...row, line: 4 }, settings)!.fingerprint,
+      );
+    expect(ids[0]).toBe(ids[1]);
+  });
+});
 describe("review job", () => {
+  it("redacts before clipping the summary digest and keeps UTF-8 intact", async () => {
+    const gh = new MockGitHub();
+    const secret = "ghp_" + "x".repeat(32);
+    vi.spyOn(gh, "files").mockResolvedValue([
+      {
+        path: "a.ts",
+        status: "added",
+        patch:
+          "@@ -0,0 +1 @@\n+" +
+          "a".repeat(372) +
+          " " +
+          secret +
+          "日".repeat(100),
+      },
+    ]);
+    const llm = new MockLLMProvider();
+    const complete = vi.spyOn(llm, "complete");
+    await runReview(
+      { ...job, title: "a".repeat(246) + " " + secret },
+      gh,
+      memory(),
+      llm,
+      limits,
+      signal,
+    );
+    const [system, input] = complete.mock.calls[1]!;
+    expect(system).toBe(SUMMARY_PROMPT_V1);
+    const { diffDigest } = JSON.parse(input);
+    expect(diffDigest).toContain("a.ts");
+    expect(diffDigest).toContain("[redacted]");
+    expect(diffDigest).not.toContain("\uFFFD");
+    expect(Buffer.byteLength(diffDigest)).toBeGreaterThan(397);
+    expect(Buffer.byteLength(diffDigest)).toBeLessThanOrEqual(400);
+    for (const [, data] of complete.mock.calls)
+      expect(data).not.toContain("ghp_");
+  });
+  it("shares digest space across files and puts changes before bulky context", async () => {
+    const gh = new MockGitHub();
+    vi.spyOn(gh, "files").mockResolvedValue([
+      {
+        path: "large.ts",
+        status: "modified",
+        patch:
+          "@@ -1,2 +1,2 @@\n " + "context".repeat(400) + "\n-old();\n+first();",
+      },
+      { path: "small.ts", status: "added", patch: "@@ -0,0 +1 @@\n+second();" },
+    ]);
+    const llm = new MockLLMProvider();
+    const complete = vi.spyOn(llm, "complete");
+    await runReview(job, gh, memory(), llm, limits, signal);
+    const { diffDigest } = JSON.parse(complete.mock.calls.at(-1)![1]);
+    expect(diffDigest).toContain("first();");
+    expect(diffDigest).toContain("second();");
+    expect(
+      Buffer.byteLength(diffDigest.split("\nsmall.ts")[0]),
+    ).toBeLessThanOrEqual(400);
+  });
+  it("reserves summary capacity and excludes chunks skipped for budget", async () => {
+    const gh = new MockGitHub();
+    vi.spyOn(gh, "files").mockResolvedValue(
+      Array.from({ length: 8 }, (_, i) => ({
+        path: "file" + i + ".ts",
+        status: "added",
+        patch: "@@ -0,0 +1 @@\n+run();",
+      })),
+    );
+    const complete = vi.fn<LLMProvider["complete"]>(async (system) =>
+      system === SUMMARY_PROMPT_V1
+        ? {
+            text: '{"changed":"Added calls.","risk":"low","concerns":[]}',
+            input: 200,
+            output: 20,
+          }
+        : { text: '{"findings":[]}', input: 300, output: 500 },
+    );
+    const send = vi.spyOn(gh, "comment");
+    await runReview(
+      job,
+      gh,
+      memory(),
+      { complete, modelKey: "test" },
+      { ...limits, monthly: 3000 },
+      signal,
+    );
+    expect(complete).toHaveBeenCalledTimes(3);
+    const [system, input, output] = complete.mock.calls[2]!;
+    expect(system).toBe(SUMMARY_PROMPT_V1);
+    expect(promptTokens(system, input) + output).toBeLessThanOrEqual(1400);
+    expect(JSON.parse(input)).toMatchObject({
+      skipped: 6,
+      diffDigest: expect.stringContaining("file1.ts"),
+    });
+    expect(input).not.toContain("file2.ts");
+    expect(send.mock.calls[0]?.[1]).toContain("Added calls.");
+  });
   it("posts one COMMENT containing mapped findings, summary and skipped files", async () => {
     const gh = new MockGitHub(),
       db = memory(),
@@ -108,11 +514,27 @@ describe("review job", () => {
     await runReview(job, gh, db, new MockLLMProvider(), limits, signal);
     expect(send).not.toHaveBeenCalled();
   });
+  it("can review and summarize a small change at the monthly minimum", async () => {
+    const gh = new MockGitHub();
+    const db = memory();
+    const llm = new MockLLMProvider();
+    const complete = vi.spyOn(llm, "complete");
+    await runReview(
+      job,
+      gh,
+      db,
+      llm,
+      { ...limits, monthly: monthlyMinimum },
+      signal,
+    );
+    expect(db.claimBudgetNotice).not.toHaveBeenCalled();
+    expect(complete.mock.calls.at(-1)?.[0]).toBe(SUMMARY_PROMPT_V1);
+  });
   it("honors token budget with a single short notice", async () => {
     const gh = new MockGitHub(),
       db = memory(),
       send = vi.spyOn(gh, "comment");
-    db.monthlyUsed = async () => 100_000;
+    db.monthlyUsed = async () => limits.monthly - monthlyMinimum + 1;
     await runReview(job, gh, db, new MockLLMProvider(), limits, signal);
     db.claimBudgetNotice = async () => false;
     await runReview(job, gh, db, new MockLLMProvider(), limits, signal);
@@ -285,7 +707,7 @@ it("keeps malformed responses local to a chunk and accounts for their tokens", a
     job,
     gh,
     db,
-    { complete },
+    { complete, modelKey: "test" },
     { ...limits, maxFiles: 1 },
     signal,
   );

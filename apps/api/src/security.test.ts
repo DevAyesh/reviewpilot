@@ -5,7 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadEnv } from "../../../packages/shared/src/env.js";
-import { auth } from "./auth.js";
+import { auth, replaceGrants } from "./auth.js";
 import { dashboard } from "./dashboard.js";
 import { http } from "./http.js";
 import { signature, webhooks } from "./webhooks.js";
@@ -21,6 +21,7 @@ const base = {
 };
 const live = {
   ...base,
+  METRICS_TOKEN: "fixture-metrics-authorization-value",
   NODE_ENV: "production",
   WEB_URL: "https://reviews.example.test",
   PUBLIC_API_URL: "https://reviews.example.test/rp-api",
@@ -41,6 +42,7 @@ function setup(vars = base) {
       findFirst: vi.fn().mockResolvedValue({ id: "102", settings: null }),
     },
     repoSettings: { upsert: vi.fn().mockResolvedValue({}) },
+    settingsAudit: { create: vi.fn() },
   };
   const db = {
     $transaction: async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
@@ -53,7 +55,12 @@ function setup(vars = base) {
     },
   });
   const enqueue = vi.fn().mockResolvedValue(undefined);
-  const app = http(env, async () => undefined, sink);
+  const app = http(
+    env,
+    async () => undefined,
+    async () => [1, 60],
+    sink,
+  );
   app.use("/auth", auth(env, db));
   app.use("/api", dashboard(env, db));
   app.use("/hooks", webhooks(env.GITHUB_WEBHOOK_SECRET, enqueue));
@@ -68,6 +75,7 @@ function setup(vars = base) {
       res.sendStatus(error.status ?? 500);
     },
   );
+  app.get("/metrics", (_req, res) => res.sendStatus(200));
   return { app, tx, logs, enqueue, env };
 }
 
@@ -97,7 +105,63 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("requires an unlogged metrics bearer in production and allows local opt-out", async () => {
+  expect(() => loadEnv({ ...live, METRICS_TOKEN: undefined })).toThrow(
+    "METRICS_TOKEN",
+  );
+  const { app, logs } = setup(live);
+  await request(app).get("/metrics").expect(401);
+  await request(app)
+    .get("/metrics")
+    .set("Authorization", "Bearer wrong")
+    .expect(401);
+  await request(app)
+    .get("/metrics")
+    .set("Authorization", "Bearer " + live.METRICS_TOKEN)
+    .expect(200);
+  expect(logs.join("")).not.toContain(live.METRICS_TOKEN);
+  await request(setup().app).get("/metrics").expect(200);
+});
 describe("GitHub OAuth and session boundaries", () => {
+  it("replaces 1,000 grants in one transaction with batched writes", async () => {
+    const tx = {
+      user: { upsert: vi.fn() },
+      installation: { createMany: vi.fn() },
+      $executeRaw: vi.fn().mockResolvedValue(1000),
+      repoGrant: { deleteMany: vi.fn(), createMany: vi.fn() },
+    };
+    const transaction = vi.fn((fn: (arg: typeof tx) => Promise<void>) =>
+      fn(tx),
+    );
+    const db = { $transaction: transaction } as unknown as PrismaClient;
+    const grants = Array.from({ length: 1000 }, (_, i) => ({
+      id: String(i + 1),
+      fullName: "org/repo-" + i,
+      installationId: "80",
+      account: "org",
+      manage: i % 2 === 0,
+    }));
+    const user = { id: "22", login: "dev" };
+    await replaceGrants(db, user, [...grants, grants[0]!]);
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(tx.repoGrant.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "22" },
+    });
+    expect(tx.installation.createMany).toHaveBeenCalledWith({
+      data: [{ id: "80", account: "org" }],
+      skipDuplicates: true,
+    });
+    expect(tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(tx.repoGrant.createMany).toHaveBeenCalledOnce();
+    expect(tx.repoGrant.createMany.mock.calls[0]![0].data).toEqual(
+      grants.map((g) => ({ userId: "22", repoId: g.id, canManage: g.manage })),
+    );
+    tx.$executeRaw.mockResolvedValueOnce(999);
+    await expect(replaceGrants(db, user, grants)).rejects.toThrow(
+      "installation changed",
+    );
+    expect(tx.repoGrant.createMany).toHaveBeenCalledOnce();
+  });
   it("uses PKCE and a signed, expiring state cookie; exchanges only a valid callback", async () => {
     const { app, logs, tx } = setup(live);
     const fakeToken = "oauth response marker only";
@@ -241,6 +305,7 @@ describe("GitHub OAuth and session boundaries", () => {
       .send("settings")
       .expect(403);
     expect(tx.repoSettings.upsert).not.toHaveBeenCalled();
+    expect(tx.settingsAudit.create).not.toHaveBeenCalled();
     await request(app)
       .patch("/api/repos/102/settings")
       .set("Cookie", cookie)
@@ -248,6 +313,18 @@ describe("GitHub OAuth and session boundaries", () => {
       .send({ enabled: false })
       .expect(200);
     expect(tx.repoSettings.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.settingsAudit.create).toHaveBeenCalledWith({
+      data: { repoId: "102", actorId: "1", fields: ["enabled"] },
+    });
+    await request(app)
+      .patch("/api/repos/102/settings")
+      .set("Cookie", cookie)
+      .set("Origin", env.WEB_URL)
+      .send({ rules: "private rule example" })
+      .expect(200);
+    expect(tx.settingsAudit.create).toHaveBeenLastCalledWith({
+      data: { repoId: "102", actorId: "1", fields: ["rules"] },
+    });
     await request(app)
       .post("/auth/logout")
       .set("Cookie", cookie)

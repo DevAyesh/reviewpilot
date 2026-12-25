@@ -34,7 +34,20 @@ const settingsFields = z
   })
   .strict();
 export const Settings = settingsFields;
-export const SettingsOverride = settingsFields.partial();
+// Zod 4 applies nested defaults even inside partial objects. Only supplied
+// values may override dashboard settings or a previously stored preference.
+const fields = settingsFields.shape;
+export const SettingsOverride = z
+  .strictObject({
+    enabled: fields.enabled.removeDefault(),
+    minSeverity: fields.minSeverity.removeDefault(),
+    categories: fields.categories.removeDefault(),
+    maxComments: fields.maxComments.removeDefault(),
+    ignore: fields.ignore.removeDefault(),
+    rules: fields.rules.removeDefault(),
+    language: fields.language.removeDefault(),
+  })
+  .partial();
 export type Settings = z.infer<typeof Settings>;
 export function mergeSettings(db: unknown, file: unknown) {
   const override = SettingsOverride.parse(file ?? {});
@@ -49,7 +62,12 @@ export const Finding = z
     confidence: z.number().min(0).max(1),
     title: z.string().trim().min(1).max(100),
     message: z.string().trim().min(1).max(900),
-    suggestion: z.string().max(500).nullable().optional(),
+    suggestion: z
+      .string()
+      .max(500)
+      .transform((value) => value.replace(/\p{Bidi_Control}/gu, ""))
+      .nullable()
+      .optional(),
   })
   .strict();
 export const Findings = z

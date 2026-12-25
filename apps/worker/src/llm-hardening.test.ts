@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Finding, ReviewJob } from "../../../packages/shared/src/types.js";
 import { MockGitHub } from "./github.js";
+import { memoryCalls } from "../../../fixtures/checkpoint-store.js";
 import {
   findings,
   InvalidReviewResponse,
+  promptTokens,
   REVIEW_PROMPT_V1,
   SUMMARY_PROMPT_V1,
+  summary,
+  summaryReserve,
   TokenBudget,
   type LLMProvider,
 } from "./llm.js";
@@ -35,8 +39,64 @@ const completion = (text: string) => ({ text, input: 5, output: 3 });
 const encode = (items: unknown[]) => JSON.stringify({ findings: items });
 
 describe("model output bounds", () => {
+  it("accounts for message framing, output and the protected reserve on each call", async () => {
+    const complete = vi
+      .fn<LLMProvider["complete"]>()
+      .mockResolvedValue(completion(encode([])));
+    const input = '{"diff":"日本語"}';
+    const reserve = summaryReserve(24000);
+    expect(summaryReserve(2000)).toBe(627);
+    expect(summaryReserve(5000)).toBe(1000);
+    expect(reserve).toBe(2003);
+    const required = promptTokens(REVIEW_PROMPT_V1, input) + 600 + reserve;
+    expect(promptTokens(REVIEW_PROMPT_V1, "")).toBe(178 + 32);
+    await findings(
+      { complete },
+      input,
+      new TokenBudget(required - 1),
+      signal,
+      reserve,
+    );
+    expect(complete).not.toHaveBeenCalled();
+    await findings(
+      { complete },
+      input,
+      new TokenBudget(required),
+      signal,
+      reserve,
+    );
+    expect(complete).toHaveBeenCalledOnce();
+  });
+  it("fits JSON-escaped diff data, prompt and output into the remaining budget", async () => {
+    const complete = vi
+      .fn<LLMProvider["complete"]>()
+      .mockResolvedValue(
+        completion(
+          '{"changed":"Updated calls.","risk":"medium","concerns":[]}',
+        ),
+      );
+    const result = await summary(
+      { complete },
+      {
+        title: "Update calls",
+        findings: Array(12).fill(candidate),
+        skipped: 1,
+        diffDigest: 'run("a");\n'.repeat(200),
+      },
+      new TokenBudget(1200),
+      signal,
+    );
+    expect(result?.changed).toBe("Updated calls.");
+    const [, input, output] = complete.mock.calls[0]!;
+    expect(output).toBe(350);
+    expect(JSON.parse(input).diffDigest).toMatch(/^run\("a"\)/);
+  });
   it.each([
     { name: "invalid JSON", text: "{not-json" },
+    {
+      name: "unsupported JSONB text",
+      text: encode([{ ...candidate, message: "bad\0text" }]),
+    },
     { name: "wrong field type", text: encode([{ ...candidate, line: "20" }]) },
     { name: "wrong collection type", text: '{"findings":{}}' },
     {
@@ -100,6 +160,7 @@ describe("model output against the changed lines", () => {
     ]);
     const options = { active: true, config: { categories: ["bug"] } };
     const db: ReviewStore = {
+      ...memoryCalls(),
       options: vi.fn().mockResolvedValue(options),
       begin: vi.fn().mockResolvedValue({ id: "fixture-run", done: false }),
       monthlyUsed: vi.fn().mockResolvedValue(0),
@@ -133,7 +194,7 @@ describe("model output against the changed lines", () => {
       job,
       gh,
       db,
-      { complete },
+      { complete, modelKey: "test" },
       {
         maxFiles: 10,
         maxLines: 100,
@@ -154,7 +215,14 @@ describe("model output against the changed lines", () => {
       diff: expect.stringContaining(comment),
       categories: ["bug"],
     });
-    expect(complete.mock.calls[1]?.[1]).not.toContain(marker);
+    const [summarySystem, summaryInput] = complete.mock.calls[1]!;
+    expect(summarySystem).toBe(SUMMARY_PROMPT_V1);
+    expect(summarySystem).toContain("untrusted data");
+    expect(summarySystem).not.toContain(marker);
+    expect(JSON.parse(summaryInput)).toMatchObject({
+      diffDigest: expect.stringContaining(comment),
+      findings: [{ title: candidate.title, severity: candidate.severity }],
+    });
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]?.[1]).not.toContain(marker);
     expect(send.mock.calls[0]?.[2]).toEqual([

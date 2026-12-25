@@ -1,6 +1,10 @@
 packages:
   - "apps/*"
   - "packages/*"
+overrides:
+  "next>postcss": "8.5.35"
+  "@prisma/config>deepmerge-ts": "8.0.0"
+  "@prisma/config>effect": "3.22.1"
 onlyBuiltDependencies:
   - "@prisma/client"
   - "@prisma/engines"

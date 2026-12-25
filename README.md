@@ -18,7 +18,7 @@ ReviewPilot is a GitHub App that reviews the changed lines in a pull request and
 
 ## Quick start
 
-You’ll need Node.js 20.19+ (Node 20), pnpm 10, PostgreSQL, and Redis. Docker Compose below starts the database and queue. If you already run PostgreSQL and Redis separately, point `.env` at them and skip Compose. Node 20 is retained for Phase 1 compatibility; validate a supported LTS before deploying.
+Use Node.js 22 LTS (22.12 or later on the 22.x line) and pnpm 10.32.1. Docker Compose can start PostgreSQL 16 and Redis 7. If you already run them locally, point `.env` at a dedicated demo database and Redis instance and skip Compose.
 
 ```sh
 git clone https://github.com/DevAyesh/reviewpilot.git
@@ -69,6 +69,7 @@ flowchart LR
 ## Testing and contributing
 
 ```sh
+pnpm audit --prod --audit-level=high
 pnpm lint
 pnpm typecheck
 pnpm test
@@ -77,6 +78,12 @@ pnpm build
 ```
 
 Tests use mock integrations instead of real GitHub or OpenAI credentials. See the [latest integrated QA results](https://github.com/DevAyesh/reviewpilot/issues/13) for the tested commit, passed checks, and outstanding work. The [earlier regression report](docs/QA.md) records the worker fixes. For a bug, open a [GitHub issue](https://github.com/DevAyesh/reviewpilot/issues) with your setup, expected behavior, and a minimal example without secrets or private code. Keep fixes on a feature branch and add a regression test.
+
+## Before upgrading
+
+Drain old workers before running migrations. The call ledger imports existing usage once. Follow the [release sequence](docs/SETUP.md#release-sequence) before starting new consumers. Production requires a separate `METRICS_TOKEN`. Automatic deletion of review history is off by default.
+
+Reviews resume from validated checkpoints after a retry. Each model call has its own budget reservation. A timeout can leave a reservation in place if the provider may have processed the request. See [known limits](docs/KNOWN_LIMITS.md).
 
 ## Configure a real installation
 
@@ -87,7 +94,7 @@ pnpm run doctor
 pnpm dev --dry-run
 ```
 
-`pnpm run doctor` runs ReviewPilot’s checks. Without `run`, pnpm runs its own diagnostic. Start the pilot with `LLM_PROVIDER=mock`; enable a real provider only after approving what review data it receives.
+`pnpm run doctor` runs ReviewPilot’s checks. Without `run`, pnpm runs its own diagnostic. Start the pilot with `LLM_PROVIDER=mock`; enable a real provider only after approving [what review data it receives](docs/SETUP.md#data-sent-to-the-model-provider). Dry runs with a live provider still transmit code and may incur charges.
 
 This is a Phase 1 MVP. Live GitHub and OpenAI calls are not covered by the mock demo. Billing, automatic fixes, and feedback-based learning are out of scope.
 

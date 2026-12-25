@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { headers } from "next/headers";
 import "./globals.css";
 import { ThemeSwitch } from "./ui/theme-switch";
 import { themeBootScript } from "./ui/theme-preference";
@@ -9,11 +10,15 @@ export const metadata = {
   description: "Actionable code reviews for GitHub pull requests.",
 };
 
-export default function Layout({ children }: { children: ReactNode }) {
+export default async function Layout({ children }: { children: ReactNode }) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+        <script
+          nonce={nonce}
+          dangerouslySetInnerHTML={{ __html: themeBootScript }}
+        />
       </head>
       <body>
         <a href="#main" className="skip">
