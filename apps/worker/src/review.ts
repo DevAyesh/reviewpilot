@@ -7,6 +7,7 @@ import {
   type Settings,
 } from "../../../packages/shared/src/types.js";
 import { prepare, type ChangedFile, type Chunk } from "./diff.js";
+import { digest, Journal, type CallStore } from "./checkpoints.js";
 import {
   diffDigest,
   findings,
@@ -56,7 +57,7 @@ export interface GitHubReview {
   ): Promise<Posted>;
 }
 type Stats = { summary: string; input: number; output: number; cost: number };
-export interface ReviewStore {
+export interface ReviewStore extends CallStore {
   options(job: ReviewJob): Promise<{ active: boolean; config: unknown }>;
   begin(job: ReviewJob): Promise<{ id: string; done: boolean }>;
   monthlyUsed(job: ReviewJob, now: Date): Promise<number>;
@@ -163,10 +164,11 @@ export async function runReview(
   job: ReviewJob,
   gh: GitHubReview,
   db: ReviewStore,
-  llm: LLMProvider,
+  llm: LLMProvider & { modelKey: string },
   limits: Limits,
   signal: AbortSignal,
   dryRun?: (result: DryRunResult) => void,
+  onProgress?: () => void,
 ) {
   // Do not reserve the unique live review row for this PR head in dry-run mode.
   const begin = dryRun ? { id: "", done: false } : await db.begin(job);
@@ -246,8 +248,15 @@ export async function runReview(
   }
   const now = new Date();
   const monthlyRemaining = limits.monthly - (await db.monthlyUsed(job, now));
-  const available = Math.min(limits.maxTokens, monthlyRemaining);
-  if (monthlyRemaining < monthlyMinimum) {
+  const history = dryRun ? undefined : await db.resume(id, job.installationId);
+  const lowMonthly = monthlyRemaining < monthlyMinimum;
+  const available = lowMonthly
+    ? 0
+    : Math.max(
+        0,
+        Math.min(limits.maxTokens - (history?.used ?? 0), monthlyRemaining),
+      );
+  const budgetNotice = async () => {
     const reason = await stopReason();
     if (reason) {
       await skip(reason);
@@ -260,16 +269,28 @@ export async function runReview(
       await gh.comment(job, note + "\n\n" + marker, [], signal);
     }
     await skip(note);
-    return;
-  }
+  };
+  if (lowMonthly && !history?.results.size) return budgetNotice();
   const files = await gh.files(job, signal);
   const { chunks, skipped } = prepare(files, {
     maxFiles: limits.maxFiles,
     maxLines: limits.maxLines,
-    maxTokens: available,
+    // Keep the selection stable as paid calls reduce the remaining budget.
+    maxTokens: limits.maxTokens,
     ignore: settings.ignore,
   });
-  const budget = new TokenBudget(available),
+  const journal =
+    history &&
+    new Journal(
+      db,
+      id,
+      job.installationId,
+      limits,
+      history,
+      digest([job.installationId, llm.modelKey, settings]),
+      onProgress,
+    );
+  const budget = new TokenBudget(available, journal),
     unique = new Map<string, Positioned>(),
     prior = await db.prior(job),
     skippedSet = new Set(skipped);
@@ -286,6 +307,7 @@ export async function runReview(
         budget,
         signal,
         reviewed.length ? reserve : 0,
+        digest([chunk.file, chunk.rendered]),
       );
     } catch (error) {
       if (!(error instanceof InvalidReviewResponse)) throw error;
@@ -307,6 +329,7 @@ export async function runReview(
         unique.set(row.fingerprint, row);
     }
   }
+  if (lowMonthly && !reviewed.length) return budgetNotice();
   const items = [...unique.values()]
     .sort(
       (a, b) =>
@@ -322,6 +345,7 @@ export async function runReview(
           title: pr.title,
           findings: items,
           diffDigest: diffDigest(reviewed),
+          sourceHash: digest(reviewed.map((c) => [c.file, c.rendered])),
           skipped: skippedSet.size,
         },
         budget,

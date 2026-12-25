@@ -66,9 +66,37 @@ model Review {
   githubReviewId String?
   repo Repository @relation(fields: [repoId], references: [id])
   findings Finding[]
+  calls ModelCall[]
+  checkpoints ReviewCheckpoint[]
   @@unique([repoId, pr, headSha])
   @@index([repoId, pr])
   @@index([startedAt])
+}
+model ModelCall {
+  id String @id
+  reviewId String
+  installationId String
+  requestKey String
+  kind String
+  status String
+  tokensIn Int @default(0)
+  tokensOut Int @default(0)
+  reservedTokens Int @default(0)
+  estimatedCost Decimal @default(0) @db.Decimal(12, 6)
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  review Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  @@index([installationId, createdAt])
+  @@index([reviewId, requestKey])
+}
+model ReviewCheckpoint {
+  reviewId String
+  key String
+  kind String
+  result Json
+  createdAt DateTime @default(now())
+  review Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  @@id([reviewId, key])
 }
 model Finding {
   id String @id @default(cuid())

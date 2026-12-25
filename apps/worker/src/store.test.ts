@@ -39,9 +39,6 @@ function fake() {
     },
     review: {
       upsert: vi.fn().mockResolvedValue({ id: "rp", status: "running" }),
-      aggregate: vi
-        .fn()
-        .mockResolvedValue({ _sum: { tokensIn: 14, tokensOut: 6 } }),
       findUniqueOrThrow: vi.fn().mockResolvedValue({
         status: "staged",
         summary: "found",
@@ -52,6 +49,15 @@ function fake() {
       }),
       update: vi.fn().mockResolvedValue({}),
     },
+    modelCall: {
+      aggregate: vi.fn().mockResolvedValue({
+        _sum: { tokensIn: 14, tokensOut: 6, reservedTokens: 50 },
+      }),
+      create: vi.fn(),
+      updateMany: vi.fn(),
+      findMany: vi.fn(),
+    },
+    reviewCheckpoint: { createMany: vi.fn(), findMany: vi.fn() },
     budgetNotice: {
       createMany: vi
         .fn()
@@ -73,6 +79,38 @@ function fake() {
   return { tx, db };
 }
 describe("review persistence", () => {
+  it("settles a reservation only once and never overwrites a saved result", async () => {
+    const { tx, db } = fake(),
+      s = store(db);
+    const call = {
+      id: "one",
+      reviewId: "rp",
+      installationId: "101",
+      requestKey: "key",
+      kind: "repair" as const,
+    };
+    const usage = { input: 10, output: 3, cost: 0.001 };
+    await s.reserve(call, 100);
+    expect(tx.modelCall.create).toHaveBeenCalledWith({
+      data: { ...call, status: "pending", reservedTokens: 100 },
+    });
+    tx.modelCall.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    await s.settle(call, usage, { findings: [] });
+    await s.settle(call, usage, { findings: [] });
+    expect(tx.review.update).toHaveBeenCalledOnce();
+    expect(tx.reviewCheckpoint.createMany).toHaveBeenCalledOnce();
+    expect(tx.modelCall.updateMany.mock.calls[0]![0]).toMatchObject({
+      where: { ...call, status: { in: ["pending", "uncertain"] } },
+      data: {
+        reservedTokens: 0,
+        tokensIn: 10,
+        tokensOut: 3,
+        status: "completed",
+      },
+    });
+  });
   it("resolves settings, begins once per head and sums monthly usage", async () => {
     const { tx, db } = fake(),
       s = store(db, true);
@@ -85,12 +123,15 @@ describe("review persistence", () => {
     tx.review.upsert.mockResolvedValueOnce({ id: "rp", status: "completed" });
     expect(await s.begin(job)).toEqual({ id: "rp", done: true });
     const now = new Date("2026-03-13T00:00:00Z");
-    expect(await s.monthlyUsed(job, now)).toBe(20);
-    expect(tx.review.aggregate).toHaveBeenCalledWith(
+    expect(await s.monthlyUsed(job, now)).toBe(70);
+    expect(tx.modelCall.aggregate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          repo: { installationId: "101" },
-          startedAt: { gte: new Date("2026-03-01T00:00:00Z") },
+          installationId: "101",
+          createdAt: {
+            gte: new Date("2026-03-01T00:00:00Z"),
+            lt: new Date("2026-04-01T00:00:00Z"),
+          },
         },
       }),
     );
@@ -105,6 +146,9 @@ describe("review persistence", () => {
     expect(staged?.items[0]?.fingerprint).toBe(finding.fingerprint);
     expect(staged?.stats.cost).toBe(0.1);
     await s.stage("rp", staged!.stats, staged!.items);
+    expect(tx.review.update.mock.calls[0]![0].data).not.toHaveProperty(
+      "tokensIn",
+    );
     expect(tx.finding.deleteMany).toHaveBeenCalledTimes(1);
     await s.finish("rp", "completed", "found", {
       id: "23",

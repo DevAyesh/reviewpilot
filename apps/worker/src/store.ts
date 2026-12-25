@@ -37,14 +37,101 @@ export function store(db: PrismaClient, mock = false): ReviewStore {
       };
     },
     async monthlyUsed(job, date) {
-      const a = await db.review.aggregate({
+      const a = await db.modelCall.aggregate({
         where: {
-          repo: { installationId: job.installationId },
-          startedAt: { gte: monthFloor(date) },
+          installationId: job.installationId,
+          createdAt: {
+            gte: monthFloor(date),
+            lt: new Date(
+              Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1),
+            ),
+          },
         },
-        _sum: { tokensIn: true, tokensOut: true },
+        _sum: { tokensIn: true, tokensOut: true, reservedTokens: true },
       });
-      return (a._sum.tokensIn ?? 0) + (a._sum.tokensOut ?? 0);
+      return (
+        (a._sum.tokensIn ?? 0) +
+        (a._sum.tokensOut ?? 0) +
+        (a._sum.reservedTokens ?? 0)
+      );
+    },
+    async resume(reviewId, installationId) {
+      // The worker owns the installation lock. Unfinished calls from the
+      // previous window may have been billed, so retain their reservations.
+      const where = { reviewId, installationId };
+      const [, calls, checkpoints] = await db.$transaction([
+        db.modelCall.updateMany({
+          where: { ...where, status: "pending" },
+          data: { status: "uncertain" },
+        }),
+        db.modelCall.findMany({
+          where,
+          select: {
+            tokensIn: true,
+            tokensOut: true,
+            reservedTokens: true,
+            status: true,
+            kind: true,
+            requestKey: true,
+          },
+        }),
+        db.reviewCheckpoint.findMany({
+          where: { reviewId, review: { repo: { installationId } } },
+          select: { key: true, result: true },
+        }),
+      ]);
+      return {
+        used: calls.reduce(
+          (n, c) => n + c.tokensIn + c.tokensOut + c.reservedTokens,
+          0,
+        ),
+        invalid: new Set(
+          calls
+            .filter((c) => c.status === "invalid")
+            .map((c) => c.kind + ":" + c.requestKey),
+        ),
+        results: new Map(checkpoints.map((c) => [c.key, c.result])),
+      };
+    },
+    async reserve(call, reservedTokens) {
+      await db.modelCall.create({
+        data: { ...call, reservedTokens, status: "pending" },
+      });
+    },
+    async settle(call, usage, result) {
+      const { reviewId, requestKey: key, kind } = call;
+      await db.$transaction(async (tx) => {
+        const updated = await tx.modelCall.updateMany({
+          where: { ...call, status: { in: ["pending", "uncertain"] } },
+          data: {
+            status: result ? "completed" : "invalid",
+            completedAt: new Date(),
+            tokensIn: usage.input,
+            tokensOut: usage.output,
+            estimatedCost: usage.cost,
+            reservedTokens: 0,
+          },
+        });
+        if (!updated.count) return;
+        await tx.review.update({
+          where: { id: reviewId },
+          data: {
+            tokensIn: { increment: usage.input },
+            tokensOut: { increment: usage.output },
+            estimatedCost: { increment: usage.cost },
+          },
+        });
+        if (result)
+          await tx.reviewCheckpoint.createMany({
+            data: {
+              reviewId,
+              key,
+              kind: kind === "repair" ? "findings" : kind,
+              result,
+            },
+            skipDuplicates: true,
+          });
+      });
     },
     async claimBudgetNotice(job, date) {
       const r = await db.budgetNotice.createMany({
@@ -102,9 +189,6 @@ export function store(db: PrismaClient, mock = false): ReviewStore {
           data: {
             status: "staged",
             summary: s.summary,
-            tokensIn: s.input,
-            tokensOut: s.output,
-            estimatedCost: s.cost,
             findings: {
               create: items.map((f) => ({
                 ...f,

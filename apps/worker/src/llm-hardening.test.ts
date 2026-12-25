@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Finding, ReviewJob } from "../../../packages/shared/src/types.js";
 import { MockGitHub } from "./github.js";
+import { memoryCalls } from "../../../fixtures/checkpoint-store.js";
 import {
   findings,
   InvalidReviewResponse,
@@ -92,6 +93,10 @@ describe("model output bounds", () => {
   });
   it.each([
     { name: "invalid JSON", text: "{not-json" },
+    {
+      name: "unsupported JSONB text",
+      text: encode([{ ...candidate, message: "bad\0text" }]),
+    },
     { name: "wrong field type", text: encode([{ ...candidate, line: "20" }]) },
     { name: "wrong collection type", text: '{"findings":{}}' },
     {
@@ -155,6 +160,7 @@ describe("model output against the changed lines", () => {
     ]);
     const options = { active: true, config: { categories: ["bug"] } };
     const db: ReviewStore = {
+      ...memoryCalls(),
       options: vi.fn().mockResolvedValue(options),
       begin: vi.fn().mockResolvedValue({ id: "fixture-run", done: false }),
       monthlyUsed: vi.fn().mockResolvedValue(0),
@@ -188,7 +194,7 @@ describe("model output against the changed lines", () => {
       job,
       gh,
       db,
-      { complete },
+      { complete, modelKey: "test" },
       {
         maxFiles: 10,
         maxLines: 100,

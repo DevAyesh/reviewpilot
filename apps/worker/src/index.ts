@@ -15,6 +15,7 @@ import { makeGitHub } from "./github.js";
 import { provider } from "./llm.js";
 import { runReview } from "./review.js";
 import { store } from "./store.js";
+import { reviewWindow } from "./window.js";
 const env = loadEnv(),
   log = pino(),
   q = queues(env.REDIS_URL, env.REVIEW_DRY_RUN);
@@ -72,27 +73,30 @@ const reviews = new Worker(
       throw new DelayedError();
     }
     try {
-      await runReview(
-        item,
-        gh,
-        persistence,
-        llm,
-        {
-          maxFiles: env.MAX_FILES,
-          maxLines: env.MAX_LINES_PER_FILE,
-          maxTokens: env.MAX_TOKENS_PER_REVIEW,
-          monthly: env.MONTHLY_TOKEN_BUDGET,
-          inputRate: env.OPENAI_INPUT_USD_PER_MILLION,
-          outputRate: env.OPENAI_OUTPUT_USD_PER_MILLION,
-        },
-        AbortSignal.timeout(env.JOB_TIMEOUT_MS),
-        env.REVIEW_DRY_RUN
-          ? (result) =>
-              log.info(
-                { jobId: job.id, pr: item.pr, ...result },
-                "Dry-run review",
-              )
-          : undefined,
+      await reviewWindow(job, token, env.JOB_TIMEOUT_MS, (signal, progress) =>
+        runReview(
+          item,
+          gh,
+          persistence,
+          llm,
+          {
+            maxFiles: env.MAX_FILES,
+            maxLines: env.MAX_LINES_PER_FILE,
+            maxTokens: env.MAX_TOKENS_PER_REVIEW,
+            monthly: env.MONTHLY_TOKEN_BUDGET,
+            inputRate: env.OPENAI_INPUT_USD_PER_MILLION,
+            outputRate: env.OPENAI_OUTPUT_USD_PER_MILLION,
+          },
+          signal,
+          env.REVIEW_DRY_RUN
+            ? (result) =>
+                log.info(
+                  { jobId: job.id, pr: item.pr, ...result },
+                  "Dry-run review",
+                )
+            : undefined,
+          progress,
+        ),
       );
     } finally {
       await q.connection.eval(
