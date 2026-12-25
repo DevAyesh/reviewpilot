@@ -16,6 +16,7 @@ export type Chunk = {
   file: string;
   language: string;
   lines: Line[];
+  hunk: readonly Line[];
   rendered: string;
   tokens: number;
 };
@@ -127,6 +128,7 @@ export function chunksFor(file: ChangedFile, hunks: Line[][], size = 48) {
         language:
           extensions[file.path.split(".").pop()?.toLowerCase() ?? ""] ?? "text",
         lines,
+        hunk: h,
         rendered,
         tokens: estimate(rendered) + estimate(file.path),
       });

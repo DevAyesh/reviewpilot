@@ -14,9 +14,10 @@ import {
 } from "./review.js";
 import {
   Settings,
+  type Finding,
   type ReviewJob,
 } from "../../../packages/shared/src/types.js";
-import { prepare } from "./diff.js";
+import { chunksFor, parsePatch, prepare } from "./diff.js";
 import files from "../../../fixtures/changed-files.json" with { type: "json" };
 const signal = new AbortController().signal;
 const job: ReviewJob = {
@@ -48,6 +49,69 @@ function memory(): ReviewStore {
     finish: vi.fn(async () => {}),
   };
 }
+describe("finding fingerprints", () => {
+  const file = { path: "src/test.ts", status: "modified" };
+  const settings = Settings.parse({});
+  const row = {
+    line: 2,
+    side: "RIGHT",
+    category: "bug",
+    severity: "medium",
+    confidence: 0.9,
+    title: "Check units",
+    message: "Convert cents to dollars.",
+  } as const;
+  const patch =
+    "@@ -1,3 +1,3 @@\n before();\n-old();\n+return cents;\n after();";
+  function identify(diff: string, finding: Finding = row) {
+    const chunk = chunksFor(file, parsePatch(diff))[0]!;
+    return acceptable(chunk, finding, settings)!.fingerprint;
+  }
+  it("survives shifts, rewording and whitespace, but tracks all three lines", () => {
+    const original = identify(patch);
+    expect(original).toMatch(/^[a-f0-9]{64}$/);
+    expect(
+      identify(
+        patch.replace("+1,3", "+9,3").replace("+return ", "+  return   "),
+        {
+          ...row,
+          line: 10,
+          message: "The result is still in cents.",
+        },
+      ),
+    ).toBe(original);
+    for (const token of ["before", "cents", "after"]) {
+      expect(identify(patch.replace(token, token.toUpperCase()))).not.toBe(
+        original,
+      );
+    }
+    expect(identify(patch.replace("old()", "other()"))).toBe(original);
+  });
+  it("keeps missing neighbours distinct from blank lines and skips opposite-side changes", () => {
+    const left = { ...row, side: "LEFT" as const };
+    const single = "@@ -2 +2 @@\n-old();\n+new();";
+    expect(identify(single, left)).toBe(
+      identify(single.replace("new", "other"), left),
+    );
+    expect(identify(single, left)).not.toBe(
+      identify("@@ -1,2 +2 @@\n-\n-old();\n+new();", left),
+    );
+  });
+  it("uses consistent neighbours at overlapping chunk edges", () => {
+    const chunks = chunksFor(
+      file,
+      parsePatch("@@ -0,0 +1,6 @@\n+a\n+b\n+c\n+d\n+e\n+f"),
+      1,
+    );
+    const ids = chunks
+      .slice(0, 2)
+      .map(
+        (chunk) =>
+          acceptable(chunk, { ...row, line: 4 }, settings)!.fingerprint,
+      );
+    expect(ids[0]).toBe(ids[1]);
+  });
+});
 describe("review job", () => {
   it("posts one COMMENT containing mapped findings, summary and skipped files", async () => {
     const gh = new MockGitHub(),

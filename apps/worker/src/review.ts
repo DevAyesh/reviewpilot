@@ -76,17 +76,15 @@ export type Limits = {
   inputRate: number;
   outputRate: number;
 };
-export function fingerprint(file: string, f: Finding) {
+function fingerprint(chunk: Chunk, f: Finding) {
+  // Overlapping chunks can end mid-context. Use the same side of the full hunk.
+  const coordinate = f.side === "RIGHT" ? "next" : "old";
+  const context = [-1, 0, 1].map((offset) => {
+    const line = chunk.hunk.find((l) => l[coordinate] === f.line + offset);
+    return line?.text.trim().replace(/\s+/g, " ") ?? null;
+  });
   return createHash("sha256")
-    .update(
-      JSON.stringify([
-        file,
-        f.line,
-        f.side,
-        f.category,
-        f.message.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim(),
-      ]),
-    )
+    .update(JSON.stringify([chunk.file, f.side, f.category, context]))
     .digest("hex");
 }
 export function acceptable(
@@ -117,7 +115,7 @@ export function acceptable(
     ...row,
     suggestion,
     file: chunk.file,
-    fingerprint: fingerprint(chunk.file, row),
+    fingerprint: fingerprint(chunk, row),
   };
 }
 export function clean(s: string) {

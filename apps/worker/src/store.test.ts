@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { store } from "./store.js";
-import { fingerprint, type Positioned } from "./review.js";
+import type { Positioned } from "./review.js";
 import type { ReviewJob } from "../../../packages/shared/src/types.js";
 const job: ReviewJob = {
   repoId: "102",
@@ -24,36 +24,32 @@ const base = {
 } as const;
 const finding: Positioned = {
   ...base,
-  fingerprint: fingerprint(base.file, base),
+  fingerprint: "b".repeat(64),
 };
 function fake() {
   const tx = {
     repository: {
-      findUnique: vi
-        .fn()
-        .mockResolvedValue({
-          active: true,
-          installation: { active: true },
-          installationId: "101",
-          heads: [{ sha: job.sha }],
-          settings: { value: {} },
-        }),
+      findUnique: vi.fn().mockResolvedValue({
+        active: true,
+        installation: { active: true },
+        installationId: "101",
+        heads: [{ sha: job.sha }],
+        settings: { value: {} },
+      }),
     },
     review: {
       upsert: vi.fn().mockResolvedValue({ id: "rp", status: "running" }),
       aggregate: vi
         .fn()
         .mockResolvedValue({ _sum: { tokensIn: 14, tokensOut: 6 } }),
-      findUniqueOrThrow: vi
-        .fn()
-        .mockResolvedValue({
-          status: "staged",
-          summary: "found",
-          tokensIn: 14,
-          tokensOut: 6,
-          estimatedCost: 0.1,
-          findings: [{ ...finding, suggestion: null }],
-        }),
+      findUniqueOrThrow: vi.fn().mockResolvedValue({
+        status: "staged",
+        summary: "found",
+        tokensIn: 14,
+        tokensOut: 6,
+        estimatedCost: 0.1,
+        findings: [{ ...finding, suggestion: null }],
+      }),
       update: vi.fn().mockResolvedValue({}),
     },
     budgetNotice: {
