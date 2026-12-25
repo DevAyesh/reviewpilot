@@ -111,8 +111,9 @@ export function dashboard(env: Env, db: PrismaClient) {
           include: { settings: true },
         });
         if (!repo) return null;
+        const previous = Settings.parse(repo.settings?.value ?? {});
         const settings = Settings.parse({
-          ...Settings.parse(repo.settings?.value ?? {}),
+          ...previous,
           ...value.data,
         });
         await tx.repoSettings.upsert({
@@ -120,6 +121,14 @@ export function dashboard(env: Env, db: PrismaClient) {
           create: { repoId: repo.id, value: settings },
           update: { value: settings },
         });
+        const fields = (Object.keys(settings) as (keyof Settings)[]).filter(
+          (key) =>
+            JSON.stringify(previous[key]) !== JSON.stringify(settings[key]),
+        );
+        if (fields.length)
+          await tx.settingsAudit.create({
+            data: { repoId: repo.id, actorId: u.id, fields },
+          });
         return settings;
       });
       if (!updated) {

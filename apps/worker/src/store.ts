@@ -31,6 +31,12 @@ export function store(db: PrismaClient, mock = false): ReviewStore {
         create: { repoId, pr, headSha: sha, title, status: "running" },
         update: {},
       });
+      if (row.status === "failed") {
+        await db.review.update({
+          where: { id: row.id, status: "failed" },
+          data: { status: "running", failure: null, finishedAt: null },
+        });
+      }
       return {
         id: row.id,
         done: ["completed", "skipped"].includes(row.status),

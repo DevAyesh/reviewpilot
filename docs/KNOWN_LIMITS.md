@@ -13,5 +13,5 @@
 - A crash after a call is reserved but before its result is saved can require another paid call. Unconfirmed reservations count against the review and the installation budget for the UTC month the call started. Dashboard totals show settled usage only.
 - A live review can continue for up to 32 additional processing windows when it saves new work. Timeouts without progress use the normal five-attempt retry policy. Dry runs do not save checkpoints or usage.
 - Real OAuth, installation credentials, provider access, and production permissions must be verified with an approved test repository. Start read-only with `REVIEW_DRY_RUN=true`.
-- Session repository grants are short-lived snapshots. Individual changes can take effect at the next sign-in unless the app or repository is uninstalled first.
+- Session cookies expire 30 minutes after login. GitHub permission revocations can take up to 30 minutes to take effect. Signing in refreshes the user's grant snapshot. Logout clears this browser's cookie but does not revoke another copy. Repository and installation deactivation still apply on each request.
 - This phase retains Node 20 for compatibility. Validate a supported Node LTS and dependency updates before deploying.

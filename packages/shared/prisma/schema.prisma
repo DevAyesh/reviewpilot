@@ -41,6 +41,14 @@ model RepoSettings {
   value Json
   repo Repository @relation(fields: [repoId], references: [id], onDelete: Cascade)
 }
+model SettingsAudit {
+  id String @id @default(cuid())
+  repoId String
+  actorId String
+  changedAt DateTime @default(now())
+  fields String[]
+  @@index([repoId, changedAt])
+}
 model PullHead {
   repoId String
   pr Int
@@ -71,6 +79,7 @@ model Review {
   @@unique([repoId, pr, headSha])
   @@index([repoId, pr])
   @@index([startedAt])
+  @@index([status, finishedAt])
 }
 model ModelCall {
   id String @id

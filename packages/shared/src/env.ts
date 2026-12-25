@@ -45,6 +45,13 @@ export const envSchema = z
     MAX_TOKENS_PER_REVIEW: n(24000, 100000),
     MONTHLY_TOKEN_BUDGET: n(1500000, 1000000000),
     WORKER_CONCURRENCY: n(2, 12),
+    REVIEW_RETENTION_DAYS: z.coerce.number().int().min(0).max(36500).default(0),
+    FAILED_CHECKPOINT_RETENTION_DAYS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(36500)
+      .default(0),
     JOB_TIMEOUT_MS: n(120000, 600000),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
     TRUSTED_PROXY_IPS: z

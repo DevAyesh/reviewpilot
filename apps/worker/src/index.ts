@@ -16,6 +16,7 @@ import { provider } from "./llm.js";
 import { runReview } from "./review.js";
 import { store } from "./store.js";
 import { reviewWindow } from "./window.js";
+import { pruneReviews } from "./retention.js";
 const env = loadEnv(),
   log = pino(),
   q = queues(env.REDIS_URL, env.REVIEW_DRY_RUN);
@@ -155,6 +156,10 @@ for (const [kind, worker] of [
   });
 }
 const gc = setInterval(() => {
+  if (!env.REVIEW_DRY_RUN)
+    void pruneReviews(db, env, new Date()).catch(() =>
+      log.warn("Review cleanup failed"),
+    );
   void db.webhookDelivery
     .deleteMany({
       where: { processedAt: { lt: new Date(Date.now() - retention * 1000) } },

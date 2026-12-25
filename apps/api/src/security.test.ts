@@ -42,6 +42,7 @@ function setup(vars = base) {
       findFirst: vi.fn().mockResolvedValue({ id: "102", settings: null }),
     },
     repoSettings: { upsert: vi.fn().mockResolvedValue({}) },
+    settingsAudit: { create: vi.fn() },
   };
   const db = {
     $transaction: async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
@@ -304,6 +305,7 @@ describe("GitHub OAuth and session boundaries", () => {
       .send("settings")
       .expect(403);
     expect(tx.repoSettings.upsert).not.toHaveBeenCalled();
+    expect(tx.settingsAudit.create).not.toHaveBeenCalled();
     await request(app)
       .patch("/api/repos/102/settings")
       .set("Cookie", cookie)
@@ -311,6 +313,18 @@ describe("GitHub OAuth and session boundaries", () => {
       .send({ enabled: false })
       .expect(200);
     expect(tx.repoSettings.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.settingsAudit.create).toHaveBeenCalledWith({
+      data: { repoId: "102", actorId: "1", fields: ["enabled"] },
+    });
+    await request(app)
+      .patch("/api/repos/102/settings")
+      .set("Cookie", cookie)
+      .set("Origin", env.WEB_URL)
+      .send({ rules: "private rule example" })
+      .expect(200);
+    expect(tx.settingsAudit.create).toHaveBeenLastCalledWith({
+      data: { repoId: "102", actorId: "1", fields: ["rules"] },
+    });
     await request(app)
       .post("/auth/logout")
       .set("Cookie", cookie)
