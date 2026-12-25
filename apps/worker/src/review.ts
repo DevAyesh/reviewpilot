@@ -109,11 +109,10 @@ export function acceptable(
   );
   if (!match) return;
   // Only format a single replacement on a real added line.
+  const code = row.suggestion?.replace(/\p{Bidi_Control}/gu, "");
   const suggestion =
-    row.side === "RIGHT" &&
-    row.suggestion &&
-    !/[\r\n]|\x60\x60\x60/.test(row.suggestion)
-      ? row.suggestion
+    row.side === "RIGHT" && code && !/[\r\n]|\x60\x60\x60/.test(code)
+      ? code
       : null;
   return {
     ...row,

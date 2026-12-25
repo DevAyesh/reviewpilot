@@ -4,7 +4,7 @@ import { limit, type Counter } from "./limits.js";
 import { pinoHttp } from "pino-http";
 import type { DestinationStream } from "pino";
 import cookieParser from "cookie-parser";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Env } from "../../../packages/shared/src/env.js";
 export function http(
   env: Env,
@@ -54,6 +54,18 @@ export function http(
   });
   app.use("/webhooks", limit(env, count, "webhooks"));
   app.use("/auth", limit(env, count, "auth"));
+  if (env.METRICS_TOKEN) {
+    const hash = (value: string) => createHash("sha256").update(value).digest();
+    const expected = hash("Bearer " + env.METRICS_TOKEN);
+    app.use("/metrics", (req, res, next) => {
+      res.set("Cache-Control", "no-store");
+      if (!timingSafeEqual(hash(req.get("authorization") ?? ""), expected)) {
+        res.set("WWW-Authenticate", "Bearer").sendStatus(401);
+        return;
+      }
+      next();
+    });
+  }
   app.use(
     ["/api", "/public-config", "/metrics"],
     limit(env, count, "dashboard"),

@@ -13,6 +13,12 @@ export const envSchema = z
     WEB_URL: z.string().url().default("http://localhost:3000"),
     GITHUB_WEBHOOK_SECRET: z.string().min(16),
     SESSION_SECRET: z.string().min(32),
+    METRICS_TOKEN: z
+      .string()
+      .min(32)
+      .max(256)
+      .regex(/^[A-Za-z0-9._~+/=-]+$/)
+      .optional(),
     GITHUB_APP_ID: z
       .string()
       .regex(/^[1-9]\d*$/)
@@ -72,6 +78,7 @@ export const envSchema = z
         required(key);
     if (v.LLM_PROVIDER === "openai") required("OPENAI_API_KEY");
     if (v.NODE_ENV === "production") {
+      required("METRICS_TOKEN");
       if (v.GITHUB_MODE === "mock")
         c.addIssue({
           code: "custom",

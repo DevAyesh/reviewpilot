@@ -1,4 +1,5 @@
 import { minimatch } from "minimatch";
+import { redactHunks } from "./redact.js";
 import { countTokens as cl100k } from "gpt-tokenizer/encoding/cl100k_base";
 import { countTokens as o200k } from "gpt-tokenizer/encoding/o200k_base";
 export type ChangedFile = {
@@ -114,7 +115,7 @@ export const estimate = (s: string) =>
   Math.max(o200k(s, literal), cl100k(s, literal));
 export function chunksFor(file: ChangedFile, hunks: Line[][], size = 48) {
   const chunks: Chunk[] = [];
-  for (const h of hunks)
+  for (const h of redactHunks(hunks))
     for (let i = 0; i < h.length; i += size) {
       if (!h.slice(i, i + size).some((l) => l.kind !== "context")) continue;
       const lines = h.slice(Math.max(0, i - 3), i + size + 3);

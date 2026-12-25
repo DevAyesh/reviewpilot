@@ -21,6 +21,7 @@ const base = {
 };
 const live = {
   ...base,
+  METRICS_TOKEN: "fixture-metrics-authorization-value",
   NODE_ENV: "production",
   WEB_URL: "https://reviews.example.test",
   PUBLIC_API_URL: "https://reviews.example.test/rp-api",
@@ -73,6 +74,7 @@ function setup(vars = base) {
       res.sendStatus(error.status ?? 500);
     },
   );
+  app.get("/metrics", (_req, res) => res.sendStatus(200));
   return { app, tx, logs, enqueue, env };
 }
 
@@ -102,6 +104,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("requires an unlogged metrics bearer in production and allows local opt-out", async () => {
+  expect(() => loadEnv({ ...live, METRICS_TOKEN: undefined })).toThrow(
+    "METRICS_TOKEN",
+  );
+  const { app, logs } = setup(live);
+  await request(app).get("/metrics").expect(401);
+  await request(app)
+    .get("/metrics")
+    .set("Authorization", "Bearer wrong")
+    .expect(401);
+  await request(app)
+    .get("/metrics")
+    .set("Authorization", "Bearer " + live.METRICS_TOKEN)
+    .expect(200);
+  expect(logs.join("")).not.toContain(live.METRICS_TOKEN);
+  await request(setup().app).get("/metrics").expect(200);
+});
 describe("GitHub OAuth and session boundaries", () => {
   it("replaces 1,000 grants in one transaction with batched writes", async () => {
     const tx = {

@@ -49,7 +49,12 @@ export const Finding = z
     confidence: z.number().min(0).max(1),
     title: z.string().trim().min(1).max(100),
     message: z.string().trim().min(1).max(900),
-    suggestion: z.string().max(500).nullable().optional(),
+    suggestion: z
+      .string()
+      .max(500)
+      .transform((value) => value.replace(/\p{Bidi_Control}/gu, ""))
+      .nullable()
+      .optional(),
   })
   .strict();
 export const Findings = z

@@ -102,6 +102,20 @@ describe("GitHub-style changed-file patches", () => {
         ?.suggestion,
     ).toBeNull();
     const added = acceptable(first!, finding, settings)!;
+    const safe = acceptable(
+      first!,
+      { ...finding, suggestion: "\u061cif (a < b \u202e&& b > c)\u2069" },
+      settings,
+    )!;
+    expect(safe.suggestion).toBe("if (a < b && b > c)");
+    expect(inlineBody(safe)).toContain("if (a < b && b > c)");
+    expect(
+      acceptable(
+        first!,
+        { ...finding, suggestion: "\x60\u200f\x60\x60" },
+        settings,
+      )?.suggestion,
+    ).toBeNull();
     expect(inlineBody(added)).toContain(
       "```suggestion\n  const result = cents / 100;\n```",
     );

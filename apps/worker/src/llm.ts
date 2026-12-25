@@ -1,3 +1,4 @@
+import { redact } from "./redact.js";
 import OpenAI from "openai";
 import {
   Findings,
@@ -34,11 +35,6 @@ export function summaryReserve(available: number) {
 export const monthlyMinimum =
   promptTokens(REVIEW_PROMPT_V1, "") + REVIEW_OUTPUT + 128 + summaryMinimum;
 const DIGEST_BYTES = 2048;
-const redact = (s: string) =>
-  s.replace(
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)|\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})\b/gi,
-    "[redacted]",
-  );
 export function reviewInput(
   chunk: Chunk,
   pr: { title: string; body: string },
