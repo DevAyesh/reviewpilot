@@ -8,7 +8,7 @@ import {
 } from "../../../packages/shared/src/types.js";
 import { prepare, type ChangedFile, type Chunk } from "./diff.js";
 import {
-  extendDigest,
+  diffDigest,
   findings,
   InvalidReviewResponse,
   reviewInput,
@@ -271,8 +271,7 @@ export async function runReview(
     unique = new Map<string, Positioned>(),
     prior = await db.prior(job),
     skippedSet = new Set(skipped);
-  let reviewedChunks = 0;
-  let diffDigest = "";
+  const reviewed: Chunk[] = [];
   // Let the first review run even on a small budget, then protect the summary.
   const summaryReserve = Math.min(
     4096,
@@ -287,7 +286,7 @@ export async function runReview(
         reviewInput(chunk, pr, settings),
         budget,
         signal,
-        reviewedChunks ? summaryReserve : 0,
+        reviewed.length ? summaryReserve : 0,
       );
     } catch (error) {
       if (!(error instanceof InvalidReviewResponse)) throw error;
@@ -298,8 +297,7 @@ export async function runReview(
       skippedSet.add(chunk.file + " (token limit; may be partial)");
       continue;
     }
-    reviewedChunks++;
-    diffDigest = extendDigest(diffDigest, chunk);
+    reviewed.push(chunk);
     for (const f of result) {
       const row = acceptable(chunk, f, settings);
       if (
@@ -317,13 +315,14 @@ export async function runReview(
         b.confidence - a.confidence,
     )
     .slice(0, settings.maxComments);
+  const reviewedChunks = reviewed.length;
   const s = reviewedChunks
     ? await summary(
         llm,
         {
           title: pr.title,
           findings: items,
-          diffDigest,
+          diffDigest: diffDigest(reviewed),
           skipped: skippedSet.size,
         },
         budget,

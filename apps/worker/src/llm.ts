@@ -216,10 +216,25 @@ function prefix(text: string, bytes: number) {
   return buffer.toString("utf8", 0, end);
 }
 
-export function extendDigest(digest: string, chunk: Chunk) {
-  if (Buffer.byteLength(digest) >= DIGEST_BYTES) return digest;
-  const excerpt = redact(chunk.file) + "\n" + redact(chunk.rendered);
-  return prefix(digest ? digest + "\n" + excerpt : excerpt, DIGEST_BYTES);
+export function diffDigest(chunks: Chunk[]) {
+  const files = new Map<string, Set<string>>();
+  for (const chunk of chunks) {
+    const lines = files.get(chunk.file) ?? new Set<string>();
+    // Redact before splitting. Line numbers distinguish repeats from chunk overlap.
+    for (const line of redact(chunk.rendered).split("\n")) lines.add(line);
+    files.set(chunk.file, lines);
+  }
+  if (!files.size) return "";
+  const share = Math.min(400, Math.floor((DIGEST_BYTES + 1) / files.size) - 1);
+  if (share < 1) return "";
+  return [...files]
+    .map(([file, lines]) => {
+      const changed = [...lines].filter((line) => /^[+-]/.test(line));
+      const context = [...lines].filter((line) => line.startsWith(" "));
+      const path = prefix(redact(file), Math.floor(share / 2));
+      return prefix([path, ...changed, ...context].join("\n"), share);
+    })
+    .join("\n");
 }
 
 export async function summary(

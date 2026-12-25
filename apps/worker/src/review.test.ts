@@ -123,7 +123,7 @@ describe("review job", () => {
         status: "added",
         patch:
           "@@ -0,0 +1 @@\n+" +
-          "a".repeat(2020) +
+          "a".repeat(372) +
           " " +
           secret +
           "日".repeat(100),
@@ -145,10 +145,31 @@ describe("review job", () => {
     expect(diffDigest).toContain("a.ts");
     expect(diffDigest).toContain("[redacted]");
     expect(diffDigest).not.toContain("\uFFFD");
-    expect(Buffer.byteLength(diffDigest)).toBeGreaterThan(2045);
-    expect(Buffer.byteLength(diffDigest)).toBeLessThanOrEqual(2048);
+    expect(Buffer.byteLength(diffDigest)).toBeGreaterThan(397);
+    expect(Buffer.byteLength(diffDigest)).toBeLessThanOrEqual(400);
     for (const [, data] of complete.mock.calls)
       expect(data).not.toContain("ghp_");
+  });
+  it("shares digest space across files and puts changes before bulky context", async () => {
+    const gh = new MockGitHub();
+    vi.spyOn(gh, "files").mockResolvedValue([
+      {
+        path: "large.ts",
+        status: "modified",
+        patch:
+          "@@ -1,2 +1,2 @@\n " + "context".repeat(400) + "\n-old();\n+first();",
+      },
+      { path: "small.ts", status: "added", patch: "@@ -0,0 +1 @@\n+second();" },
+    ]);
+    const llm = new MockLLMProvider();
+    const complete = vi.spyOn(llm, "complete");
+    await runReview(job, gh, memory(), llm, limits, signal);
+    const { diffDigest } = JSON.parse(complete.mock.calls.at(-1)![1]);
+    expect(diffDigest).toContain("first();");
+    expect(diffDigest).toContain("second();");
+    expect(
+      Buffer.byteLength(diffDigest.split("\nsmall.ts")[0]),
+    ).toBeLessThanOrEqual(400);
   });
   it("reserves summary capacity and excludes chunks skipped for budget", async () => {
     const gh = new MockGitHub();
