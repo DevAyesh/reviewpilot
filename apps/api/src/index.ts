@@ -5,14 +5,23 @@ import { loadEnv } from "../../../packages/shared/src/env.js";
 import { db } from "../../../packages/shared/src/db.js";
 import { queues } from "../../../packages/shared/src/queues.js";
 import { http } from "./http.js";
+import { redisCounter } from "./limits.js";
 import { webhooks } from "./webhooks.js";
 import { auth } from "./auth.js";
 import { dashboard } from "./dashboard.js";
 const env = loadEnv(),
   q = queues(env.REDIS_URL, env.REVIEW_DRY_RUN);
 q.connection.on("error", () => console.error("Redis connection unavailable"));
-const app = http(env, () =>
-  Promise.all([db.$queryRaw`SELECT 1`, q.connection.ping()]),
+const limiter = q.connection.duplicate({
+  commandTimeout: 1000,
+  enableOfflineQueue: false,
+  maxRetriesPerRequest: 0,
+});
+limiter.on("error", () => console.error("Rate limiter unavailable"));
+const app = http(
+  env,
+  () => Promise.all([db.$queryRaw`SELECT 1`, q.connection.ping()]),
+  redisCounter(limiter),
 );
 app.use(
   "/webhooks/github",
@@ -71,11 +80,9 @@ const onError: ErrorRequestHandler = (error, req, res, next) => {
       ? Number(error.status)
       : 500;
   req.log.error({ status }, "Request failed");
-  res
-    .status(status)
-    .json({
-      error: status === 500 ? "Internal server error" : "Invalid request",
-    });
+  res.status(status).json({
+    error: status === 500 ? "Internal server error" : "Invalid request",
+  });
 };
 app.use(onError);
 const server = app.listen(env.PORT, () =>
@@ -87,6 +94,7 @@ for (const s of ["SIGINT", "SIGTERM"] as const)
     if (closing) return;
     closing = true;
     server.close(() => {
+      limiter.disconnect();
       void Promise.all([db.$disconnect(), q.close()]).catch(() => {
         process.exitCode = 1;
       });

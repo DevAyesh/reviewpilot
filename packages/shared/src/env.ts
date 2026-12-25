@@ -41,6 +41,16 @@ export const envSchema = z
     WORKER_CONCURRENCY: n(2, 12),
     JOB_TIMEOUT_MS: n(120000, 600000),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+    TRUSTED_PROXY_IPS: z
+      .string()
+      .default("")
+      .transform((s) =>
+        s
+          .split(",")
+          .map((ip) => ip.trim())
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.string().ip())),
   })
   .superRefine((v, c) => {
     const required = (key: keyof typeof v) => {

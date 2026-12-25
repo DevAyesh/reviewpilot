@@ -53,7 +53,12 @@ function setup(vars = base) {
     },
   });
   const enqueue = vi.fn().mockResolvedValue(undefined);
-  const app = http(env, async () => undefined, sink);
+  const app = http(
+    env,
+    async () => undefined,
+    async () => [1, 60],
+    sink,
+  );
   app.use("/auth", auth(env, db));
   app.use("/api", dashboard(env, db));
   app.use("/hooks", webhooks(env.GITHUB_WEBHOOK_SECRET, enqueue));
