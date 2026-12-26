@@ -1,0 +1,3 @@
+# Exact historical synthetic PEM fixture in the worker redaction regression test.
+# Keep every other finding and the full Git history scan enabled.
+08d1eb0dd8f26c6fc74b1c1940a1de09e8aaf234:apps/worker/src/redact.test.ts:private-key:41
